@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio, readTokens } from '@/styles/contrast';
 
@@ -32,5 +34,30 @@ describe('portal modes', () => {
   it('action/primary differs between portals', () => {
     expect(readTokens('family')['action/primary'].toUpperCase()).toBe('#1D4A35');
     expect(readTokens('committee')['action/primary'].toUpperCase()).toBe('#1E3A5F');
+  });
+});
+
+describe('type scale', () => {
+  const css = readFileSync(join(__dirname, '../../src/styles/tokens.css'), 'utf8');
+  const sizes = Object.fromEntries(
+    [...css.matchAll(/--text-([a-z0-9-]+):\s*(\d+)px;/g)].map(([, n, v]) => [n, Number(v)]),
+  );
+
+  it('defines every style from MASTER.md with a leading token', () => {
+    expect(Object.keys(sizes).sort()).toEqual(
+      ['body-l', 'body-m', 'body-s', 'caption', 'display', 'h1', 'h2', 'h3', 'label', 'numeric-m', 'numeric-xl', 'overline', 'title'],
+    );
+    for (const n of Object.keys(sizes)) expect(css).toContain(`--leading-${n}:`);
+  });
+
+  it('keeps every size at 13px or more, except Overline which MASTER.md sets at 12px', () => {
+    for (const [n, v] of Object.entries(sizes)) {
+      if (n !== 'overline') expect(v, n).toBeGreaterThanOrEqual(13);
+    }
+    expect(sizes.overline).toBe(12);
+  });
+
+  it('keeps Body/L, Body/M and Label at 15px or more', () => {
+    for (const n of ['body-l', 'body-m', 'label']) expect(sizes[n], n).toBeGreaterThanOrEqual(15);
   });
 });

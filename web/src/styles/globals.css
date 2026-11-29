@@ -67,14 +67,55 @@
   --radius-lg: var(--radius-lg);
   --radius-xl: var(--radius-xl);
   --radius-full: var(--radius-full);
+
+  --text-display: var(--text-display);
+  --text-display--line-height: var(--leading-display);
+  --text-display--font-weight: var(--weight-display);
+  --text-h1: var(--text-h1);
+  --text-h1--line-height: var(--leading-h1);
+  --text-h1--font-weight: var(--weight-h1);
+  --text-h2: var(--text-h2);
+  --text-h2--line-height: var(--leading-h2);
+  --text-h2--font-weight: var(--weight-h2);
+  --text-h3: var(--text-h3);
+  --text-h3--line-height: var(--leading-h3);
+  --text-h3--font-weight: var(--weight-h3);
+  --text-numeric-xl: var(--text-numeric-xl);
+  --text-numeric-xl--line-height: var(--leading-numeric-xl);
+  --text-numeric-xl--font-weight: var(--weight-numeric-xl);
+  --text-numeric-m: var(--text-numeric-m);
+  --text-numeric-m--line-height: var(--leading-numeric-m);
+  --text-numeric-m--font-weight: var(--weight-numeric-m);
+  --text-title: var(--text-title);
+  --text-title--line-height: var(--leading-title);
+  --text-title--font-weight: var(--weight-title);
+  --text-body-l: var(--text-body-l);
+  --text-body-l--line-height: var(--leading-body-l);
+  --text-body-l--font-weight: var(--weight-body-l);
+  --text-body-m: var(--text-body-m);
+  --text-body-m--line-height: var(--leading-body-m);
+  --text-body-m--font-weight: var(--weight-body-m);
+  --text-body-s: var(--text-body-s);
+  --text-body-s--line-height: var(--leading-body-s);
+  --text-body-s--font-weight: var(--weight-body-s);
+  --text-label: var(--text-label);
+  --text-label--line-height: var(--leading-label);
+  --text-label--font-weight: var(--weight-label);
+  --text-caption: var(--text-caption);
+  --text-caption--line-height: var(--leading-caption);
+  --text-caption--font-weight: var(--weight-caption);
+  --text-overline: var(--text-overline);
+  --text-overline--line-height: var(--leading-overline);
+  --text-overline--font-weight: var(--weight-overline);
+  --text-overline--letter-spacing: var(--tracking-overline);
 }
 
 body {
   background: var(--color-bg-canvas);
   color: var(--color-text-primary);
   font-family: var(--font-body);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--text-body-m);
+  line-height: var(--leading-body-m);
 }
 
 :focus-visible {
