@@ -31,6 +31,7 @@
   --color-line-input: var(--color-border-input);
   --color-focus: var(--color-border-focus);
   --color-line-sidebar: var(--color-border-sidebar);
+  --color-focus-sidebar: var(--color-border-focus-sidebar);
 
   --color-action: var(--color-action-primary);
   --color-action-hover: var(--color-action-primary-hover);
@@ -121,6 +122,11 @@ body {
 :focus-visible {
   outline: 2px solid var(--color-border-focus);
   outline-offset: 2px;
+}
+
+/* The standard focus colour fails 3:1 on the dark sidebar, so the sidebar uses a lighter tint. */
+[data-sidebar] :focus-visible {
+  outline-color: var(--color-border-focus-sidebar);
 }
 
 @media (prefers-reduced-motion: reduce) {

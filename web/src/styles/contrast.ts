@@ -29,7 +29,7 @@ const GROUPS = ['bg', 'text', 'border', 'action', 'status', 'chart'];
  */
 export function readTokens(portal: Portal): Record<string, string> {
   const css = readFileSync(join(__dirname, 'tokens.css'), 'utf8');
-  const block = new RegExp(`:root\\[data-portal='${portal}'\\]\\s*\\{([^}]*)\\}`).exec(css);
+  const block = new RegExp(`\\[data-portal='${portal}'\\]\\s*\\{([^}]*)\\}`).exec(css);
   if (!block) throw new Error(`No token block for portal ${portal}`);
   const tokens: Record<string, string> = {};
   for (const [, name, value] of block[1].matchAll(/--color-([a-z0-9-]+)\s*:\s*([^;]+);/g)) {

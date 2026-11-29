@@ -98,7 +98,7 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="flex w-full max-w-md flex-col gap-md rounded-lg border border-line bg-surface p-lg text-primary shadow-[var(--shadow-overlay)]"
+        className="flex w-full max-w-[28rem] flex-col gap-md rounded-lg border border-line bg-surface p-lg text-primary shadow-[var(--shadow-overlay)]"
       >
         <h2 id={titleId} className="text-h3">
           {title}

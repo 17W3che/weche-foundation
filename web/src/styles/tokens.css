@@ -79,7 +79,8 @@
   --shadow-overlay: 0 12px 32px rgb(0 0 0 / 14%);
 }
 
-:root[data-portal='family'] {
+/* The portal layouts set data-portal on a wrapper element, so these selectors do not require :root. */
+[data-portal='family'] {
   --color-bg-canvas: #F8F6F2;
   --color-bg-surface: #FFFFFF;
   --color-bg-subtle: #EFEBE4;
@@ -101,6 +102,8 @@
   --color-border-strong: #C9C1B3;
   --color-border-input: #8C8374;
   --color-border-focus: #357A52;
+  /* Lighter tint for focus rings on the dark sidebar: >= 3:1 on both sidebar backgrounds (tokens.test.ts). */
+  --color-border-focus-sidebar: #8FC7A8;
   --color-border-sidebar: #163829;
   --color-action-primary: #1D4A35;
   --color-action-primary-hover: #163829;
@@ -122,7 +125,7 @@
   --color-status-info-text: #1F4B80;
 }
 
-:root[data-portal='committee'] {
+[data-portal='committee'] {
   --color-bg-canvas: #F6F8FA;
   --color-bg-surface: #FFFFFF;
   --color-bg-subtle: #EDF1F5;
@@ -144,6 +147,7 @@
   --color-border-strong: #C3CCD7;
   --color-border-input: #7B8BA1;
   --color-border-focus: #3A5F8F;
+  --color-border-focus-sidebar: #9DB8DC;
   --color-border-sidebar: #162C49;
   --color-action-primary: #1E3A5F;
   --color-action-primary-hover: #162C49;

@@ -30,6 +30,28 @@ describe.each(portals)('%s portal tokens', (portal) => {
   });
 });
 
+describe('sidebar focus ring', () => {
+  const sidebars = [readTokens('family')['bg/sidebar'], readTokens('committee')['bg/sidebar']];
+
+  it.each(portals)('%s focus-sidebar is at least 3:1 on both sidebar backgrounds and its own active item', (portal) => {
+    const t = readTokens(portal);
+    expect(t['border/focus-sidebar']).toBeDefined();
+    for (const bg of [...sidebars, t['bg/sidebar-active']]) {
+      expect(contrastRatio(t['border/focus-sidebar'], bg)).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe('portal selectors', () => {
+  const css = readFileSync(join(__dirname, '../../src/styles/tokens.css'), 'utf8');
+
+  it('apply to any element carrying data-portal, not only :root', () => {
+    expect(css).toMatch(/\n\[data-portal='family'\]\s*\{/);
+    expect(css).toMatch(/\n\[data-portal='committee'\]\s*\{/);
+    expect(css).not.toContain(':root[data-portal');
+  });
+});
+
 describe('portal modes', () => {
   it('action/primary differs between portals', () => {
     expect(readTokens('family')['action/primary'].toUpperCase()).toBe('#1D4A35');
