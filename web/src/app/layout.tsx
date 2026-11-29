@@ -19,12 +19,9 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  // Portal mode: `family` by default. Committee routes switch to `committee` later.
-  const portal = "family";
   return (
     <html
       lang="en"
-      data-portal={portal}
       className={`${fraunces.variable} ${inter.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>
