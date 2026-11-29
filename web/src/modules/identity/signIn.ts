@@ -48,6 +48,8 @@ export type FinishSignInResult =
 export interface SessionInfo {
   accountId: string;
   roles: Role[];
+  /** When the person signed in; the Committee portal limits how old this may be (see sessionAge.ts). */
+  createdAt: Date;
   expiresAt: Date;
 }
 
@@ -63,8 +65,8 @@ export interface SignInDeps {
   sessionTtlMs?: number;
 }
 
-/** Sessions last 12 hours from sign-in (absolute, not sliding). */
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+/** Sessions last 60 minutes from sign-in (absolute, not sliding); the Committee portal needs a sign-in within 30 minutes. */
+export const SESSION_TTL_MS = 60 * 60 * 1000;
 export const MIN_SIGN_IN_DURATION_MS = 300;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -300,7 +302,7 @@ export function createSignIn(deps: SignInDeps) {
     const now = clock();
     return withTransaction(async (tx) => {
       const [row] = await tx
-        .select({ accountId: authSession.accountId, expiresAt: authSession.expiresAt })
+        .select({ accountId: authSession.accountId, createdAt: authSession.createdAt, expiresAt: authSession.expiresAt })
         .from(authSession)
         .innerJoin(account, eq(account.id, authSession.accountId))
         .where(
@@ -312,7 +314,7 @@ export function createSignIn(deps: SignInDeps) {
           ),
         );
       if (!row) return null;
-      return { accountId: row.accountId, roles: await rolesOf(tx, row.accountId), expiresAt: row.expiresAt };
+      return { accountId: row.accountId, roles: await rolesOf(tx, row.accountId), createdAt: row.createdAt, expiresAt: row.expiresAt };
     });
   }
 

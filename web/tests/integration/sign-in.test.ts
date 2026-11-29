@@ -329,11 +329,23 @@ describe('sessions', () => {
     const [row] = await t.client.unsafe(`SELECT row_to_json(s)::text AS j FROM auth_session s WHERE account_id = $1`, [id]);
     expect(row.j as string).not.toContain(token);
 
-    expect(await auth.readSession(token)).toEqual({ accountId: id, roles: ['committee', 'member'], expiresAt });
+    expect(await auth.readSession(token)).toEqual({ accountId: id, roles: ['committee', 'member'], createdAt: clock, expiresAt });
     expect(await auth.readSession('nonsense')).toBeNull();
 
     advance(SESSION_TTL_MS);
     expect(await auth.readSession(token)).toBeNull();
+  });
+
+  it('lasts 60 minutes: valid at 59, expired at 61', async () => {
+    expect(SESSION_TTL_MS).toBe(60 * MIN);
+    const { email } = await newAccount();
+    const { challengeId, code } = await passwordStep(email);
+    const res = await auth.finishSignIn({ challengeId, code });
+    if (res.status !== 'ok') throw new Error('expected ok');
+    advance(59 * MIN);
+    expect(await auth.readSession(res.session.token)).not.toBeNull();
+    advance(2 * MIN);
+    expect(await auth.readSession(res.session.token)).toBeNull();
   });
 
   it('revoked sessions are not readable', async () => {
