@@ -1,4 +1,4 @@
-import { drizzle } from 'drizzle-orm/postgres-js';
+import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from './schema';
 
@@ -13,7 +13,9 @@ import * as schema from './schema';
  *   never needs a database (unit tests stay database-free).
  */
 
-export type Db = ReturnType<typeof createDb>['db'];
+// Declared from drizzle directly (not via ReturnType<typeof createDb>), which
+// would be circular because the lazy default below references these types.
+export type Db = PostgresJsDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 export interface CreateDbOptions {
