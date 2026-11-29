@@ -1,4 +1,5 @@
-import { index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { account } from './identity';
 
 /**
@@ -20,7 +21,10 @@ export const secondStepChallenge = pgTable(
     usedAt: timestamp('used_at', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
   },
-  (t) => [index('second_step_challenge_account_id_idx').on(t.accountId)],
+  (t) => [
+    index('second_step_challenge_account_id_idx').on(t.accountId),
+    check('second_step_challenge_attempts_check', sql`${t.attempts} >= 0`),
+  ],
 );
 
 /**

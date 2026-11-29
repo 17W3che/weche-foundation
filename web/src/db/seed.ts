@@ -1,4 +1,3 @@
-import { and, eq } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { account, roleGrant, type Role } from '@/db/schema';
 import { scryptHasher } from '@/modules/identity/password';
@@ -40,12 +39,7 @@ export async function upsertAccount(
       .onConflictDoUpdate({ target: account.email, set: { passwordHash, status } })
       .returning({ id: account.id });
     for (const role of input.roles) {
-      const existing = await tx
-        .select({ id: roleGrant.id })
-        .from(roleGrant)
-        .where(and(eq(roleGrant.accountId, row.id), eq(roleGrant.role, role)))
-        .limit(1);
-      if (existing.length === 0) await tx.insert(roleGrant).values({ accountId: row.id, role });
+      await tx.insert(roleGrant).values({ accountId: row.id, role }).onConflictDoNothing({ target: [roleGrant.accountId, roleGrant.role] });
     }
     return row.id;
   });

@@ -1,0 +1,3 @@
+ALTER TABLE "role_grant" ADD CONSTRAINT "role_grant_account_id_role_unique" UNIQUE("account_id","role");--> statement-breakpoint
+ALTER TABLE "account" ADD CONSTRAINT "account_status_check" CHECK ("account"."status" in ('active', 'disabled'));--> statement-breakpoint
+ALTER TABLE "second_step_challenge" ADD CONSTRAINT "second_step_challenge_attempts_check" CHECK ("second_step_challenge"."attempts" >= 0);
