@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { contrastRatio, readTokens } from '@/styles/contrast';
+
+const portals = ['family', 'committee'] as const;
+
+describe('contrastRatio', () => {
+  it('returns 21 for white on black', () => {
+    expect(contrastRatio('#FFFFFF', '#000000')).toBeCloseTo(21, 2);
+  });
+});
+
+describe.each(portals)('%s portal tokens', (portal) => {
+  const t = readTokens(portal);
+  const ratio = (fg: string, bg: string) => contrastRatio(t[fg], t[bg]);
+
+  it.each([
+    ['text/primary', 'bg/canvas'],
+    ['text/secondary', 'bg/surface'],
+    ['text/tertiary', 'bg/surface'],
+    ['text/on-brand', 'bg/brand'],
+    ['text/sidebar', 'bg/sidebar'],
+  ])('%s on %s is at least 4.5:1', (fg, bg) => {
+    expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([['border/input'], ['border/focus']])('%s on bg/surface is at least 3:1', (fg) => {
+    expect(ratio(fg, 'bg/surface')).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('portal modes', () => {
+  it('action/primary differs between portals', () => {
+    expect(readTokens('family')['action/primary'].toUpperCase()).toBe('#1D4A35');
+    expect(readTokens('committee')['action/primary'].toUpperCase()).toBe('#1E3A5F');
+  });
+});

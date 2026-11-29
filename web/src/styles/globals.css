@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+/*
+ * Tailwind v4 has no config file. Utilities resolve to the portal variables in tokens.css
+ * through `@theme inline`, so switching data-portal re-themes every utility.
+ * e.g. bg-canvas, bg-surface, text-ink, text-ink-muted, border-line, bg-action, p-lg, rounded-md.
+ */
+@theme inline {
+  --color-canvas: var(--color-bg-canvas);
+  --color-surface: var(--color-bg-surface);
+  --color-subtle: var(--color-bg-subtle);
+  --color-brand: var(--color-bg-brand);
+  --color-brand-subtle: var(--color-bg-brand-subtle);
+  --color-accent-subtle: var(--color-bg-accent-subtle);
+  --color-sidebar: var(--color-bg-sidebar);
+  --color-sidebar-active: var(--color-bg-sidebar-active);
+  --color-overlay: var(--color-bg-overlay);
+
+  --color-primary: var(--color-text-primary);
+  --color-secondary: var(--color-text-secondary);
+  --color-tertiary: var(--color-text-tertiary);
+  --color-on-brand: var(--color-text-on-brand);
+  --color-brand-text: var(--color-text-brand);
+  --color-accent-text: var(--color-text-accent);
+  --color-sidebar-text: var(--color-text-sidebar);
+  --color-sidebar-muted: var(--color-text-sidebar-muted);
+
+  --color-line: var(--color-border-default);
+  --color-line-strong: var(--color-border-strong);
+  --color-line-input: var(--color-border-input);
+  --color-focus: var(--color-border-focus);
+  --color-line-sidebar: var(--color-border-sidebar);
+
+  --color-action: var(--color-action-primary);
+  --color-action-hover: var(--color-action-primary-hover);
+  --color-accent: var(--color-action-accent);
+  --color-danger: var(--color-action-danger);
+  --color-danger-hover: var(--color-action-danger-hover);
+
+  --color-success-bg: var(--color-status-success-bg);
+  --color-success-text: var(--color-status-success-text);
+  --color-danger-bg: var(--color-status-danger-bg);
+  --color-danger-text: var(--color-status-danger-text);
+  --color-warning-bg: var(--color-status-warning-bg);
+  --color-warning-text: var(--color-status-warning-text);
+  --color-info-bg: var(--color-status-info-bg);
+  --color-info-text: var(--color-status-info-text);
+
+  --font-sans: var(--font-body);
+  /* Self-referencing entries register the utility (p-lg, rounded-md, font-display); the literal values live
+     in tokens.css, which is unlayered and so wins over Tailwind's layered theme declarations. */
+  --font-display: var(--font-display);
+
+  --spacing-2xs: var(--spacing-2xs);
+  --spacing-xs: var(--spacing-xs);
+  --spacing-sm: var(--spacing-sm);
+  --spacing-md: var(--spacing-md);
+  --spacing-lg: var(--spacing-lg);
+  --spacing-xl: var(--spacing-xl);
+  --spacing-2xl: var(--spacing-2xl);
+  --spacing-3xl: var(--spacing-3xl);
+  --spacing-4xl: var(--spacing-4xl);
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-full: var(--radius-full);
+}
+
+body {
+  background: var(--color-bg-canvas);
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

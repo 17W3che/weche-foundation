@@ -1,0 +1,111 @@
+/* Design tokens from design-system/weche-platform/MASTER.md. Two portal modes: family, committee. */
+
+:root {
+  --spacing-2xs: 2px;
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 24px;
+  --spacing-2xl: 32px;
+  --spacing-3xl: 48px;
+  --spacing-4xl: 64px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-body: var(--font-inter), system-ui, sans-serif;
+
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 5%);
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 14%);
+}
+
+:root[data-portal='family'] {
+  --color-bg-canvas: #F8F6F2;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #EFEBE4;
+  --color-bg-brand: #1D4A35;
+  --color-bg-brand-subtle: #EEF5F1;
+  --color-bg-accent-subtle: #FBF5E6;
+  --color-bg-sidebar: #0F271C;
+  --color-bg-sidebar-active: #163829;
+  --color-bg-overlay: rgb(26 24 20 / 50%);
+  --color-text-primary: #1A1814;
+  --color-text-secondary: #5C5549;
+  --color-text-tertiary: #6B6357;
+  --color-text-on-brand: #FFFFFF;
+  --color-text-brand: #1D4A35;
+  --color-text-accent: #85601F;
+  --color-text-sidebar: #EFEBE4;
+  --color-text-sidebar-muted: #B0D1BE;
+  --color-border-default: #E0DAD0;
+  --color-border-strong: #C9C1B3;
+  --color-border-input: #8C8374;
+  --color-border-focus: #357A52;
+  --color-border-sidebar: #163829;
+  --color-action-primary: #1D4A35;
+  --color-action-primary-hover: #163829;
+  --color-action-accent: #C8963E;
+  --color-action-danger: #8F2C1C;
+  --color-action-danger-hover: #5E1A10;
+  --color-chart-1: #1D4A35;
+  --color-chart-2: #C8963E;
+  --color-chart-3: #2F6DB5;
+  --color-chart-4: #A39A8A;
+  --color-chart-5: #C0452F;
+  --color-status-success-bg: #EEF5F1;
+  --color-status-success-text: #1D4A35;
+  --color-status-danger-bg: #FCEDEA;
+  --color-status-danger-text: #8F2C1C;
+  --color-status-warning-bg: #FFF4DC;
+  --color-status-warning-text: #9A5F00;
+  --color-status-info-bg: #E8F0FA;
+  --color-status-info-text: #1F4B80;
+}
+
+:root[data-portal='committee'] {
+  --color-bg-canvas: #F6F8FA;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #EDF1F5;
+  --color-bg-brand: #1E3A5F;
+  --color-bg-brand-subtle: #EEF2F7;
+  --color-bg-accent-subtle: #FBF5E6;
+  --color-bg-sidebar: #0F1E33;
+  --color-bg-sidebar-active: #1E3A5F;
+  --color-bg-overlay: rgb(15 30 51 / 50%);
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+  --color-text-tertiary: #586579;
+  --color-text-on-brand: #FFFFFF;
+  --color-text-brand: #1E3A5F;
+  --color-text-accent: #85601F;
+  --color-text-sidebar: #EDF1F5;
+  --color-text-sidebar-muted: #B3C4DB;
+  --color-border-default: #DDE3EA;
+  --color-border-strong: #C3CCD7;
+  --color-border-input: #7B8BA1;
+  --color-border-focus: #3A5F8F;
+  --color-border-sidebar: #162C49;
+  --color-action-primary: #1E3A5F;
+  --color-action-primary-hover: #162C49;
+  --color-action-accent: #C8963E;
+  --color-action-danger: #8F2C1C;
+  --color-action-danger-hover: #5E1A10;
+  --color-chart-1: #1E3A5F;
+  --color-chart-2: #C8963E;
+  --color-chart-3: #2F6DB5;
+  --color-chart-4: #94A3B8;
+  --color-chart-5: #C0452F;
+  --color-status-success-bg: #EEF5F1;
+  --color-status-success-text: #1D4A35;
+  --color-status-danger-bg: #FCEDEA;
+  --color-status-danger-text: #8F2C1C;
+  --color-status-warning-bg: #FFF4DC;
+  --color-status-warning-text: #9A5F00;
+  --color-status-info-bg: #E8F0FA;
+  --color-status-info-text: #1F4B80;
+}
