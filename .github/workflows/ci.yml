@@ -26,6 +26,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://weche:weche@localhost:5432/weche
+      TEST_DATABASE_URL: postgres://weche:weche@localhost:5432/weche
       AUTH_SECRET: ci-only-secret-0123456789abcdef0123
       APP_URL: http://localhost:3000
     steps:
@@ -40,3 +41,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run db:migrate
+      - run: npm run test:integration
