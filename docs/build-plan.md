@@ -205,6 +205,13 @@ Also needed part-time: someone for testing and for plain-language review of mess
 | 5 | 9 to 10 | Contributions: account numbers, report a payment, statement upload, matching and confirmation, receipts | A statement is imported and 90% of lines match on a test file |
 | 6 | 11 to 12 | Pilot with one family, fixes, accessibility and security pass, backups and restore test, go or no-go | One family completes join, pay and renew; no blocking defects |
 
+**Sprint 1: complete.** Test user signs in with a second step and the action is in the audit log (exit check passes). Details, pinned versions and follow-ups: [docs/engineering/sprint-1-notes.md](engineering/sprint-1-notes.md).
+
+Sprint 1 decisions:
+- Library choice: better-auth was evaluated and not adopted; sign-in uses scrypt with our own challenge, session and attempt tables so each sign-in and its audit entry commit together. Drizzle ORM and Postgres for data.
+- Landing rule: everyone lands on Home (Family); people with the committee role get an "Open committee portal" link.
+- Product decisions pending: lock-out policy (five wrong passwords reveal "locked" and lock the owner out for 15 minutes), SMS and email providers, password reset flow, and the Overline text size (12px vs the 13px minimum in the design system).
+
 Pilot starts at the end of week 10, with one friendly family, and runs while sprint 6 hardens.
 
 ### After R1 (estimates, low confidence until the stack and team are fixed)
