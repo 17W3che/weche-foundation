@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: weche
+      POSTGRES_PASSWORD: weche
+      POSTGRES_DB: weche
+    ports:
+      - "5432:5432"
+    volumes:
+      - weche_pgdata:/var/lib/postgresql/data
+
+volumes:
+  weche_pgdata:
