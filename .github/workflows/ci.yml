@@ -43,11 +43,20 @@ jobs:
       - run: npm run build
       - run: npm run db:migrate
       - run: npm run test:integration
-      - name: Seed development accounts for e2e
-        run: npm run db:seed
+      # The e2e tests get their own database; their reset helper refuses any other name.
+      - name: Create, migrate and seed the e2e database
+        env:
+          PGPASSWORD: weche
+          DATABASE_URL: postgres://weche:weche@localhost:5432/weche_e2e
+        run: |
+          psql -h localhost -U weche -d weche -c 'CREATE DATABASE weche_e2e'
+          npm run db:migrate
+          npm run db:seed
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+        env:
+          DATABASE_URL: postgres://weche:weche@localhost:5432/weche_e2e
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

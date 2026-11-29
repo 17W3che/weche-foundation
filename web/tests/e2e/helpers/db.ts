@@ -10,9 +10,9 @@ const DEFAULT_URL = 'postgres://localhost:5432/weche_dev';
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL ?? DEFAULT_URL;
   const name = new URL(url).pathname.replace(/^\//, '');
-  const allowed = ['weche_dev', 'weche_e2e', ...(process.env.CI ? ['weche'] : [])];
+  const allowed = ['weche_dev', ...(process.env.CI ? ['weche_e2e'] : [])];
   if (!allowed.includes(name)) {
-    throw new Error(`Refusing to reset sign-in state in database "${name}"; e2e tests only touch ${allowed.join(', ')}.`);
+    throw new Error(`Refusing to reset sign-in state in database "${name}"; e2e tests only touch ${allowed.join(' or ')}.`);
   }
   return url;
 }

@@ -132,21 +132,30 @@ test.describe('signing in', () => {
 
 test.describe('wrong codes and the lock', () => {
   test('five wrong codes lock sign-in with a time, and a correct code during the lock is still refused', async ({ page }) => {
+    const challenge = page.waitForResponse((r) => r.url().endsWith('/api/auth/sign-in') && r.ok());
     await passwordStep(page, 'member@example.test');
+    const { challengeId } = (await (await challenge).json()) as { challengeId: string };
     const real = await latestCode('member@example.test');
     const bad = wrongCode(real);
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       await enterCode(page, bad);
       await expect(alertOf(page)).toContainText('That code is not right');
     }
-    // The fifth wrong code starts the lock; the next try is told so, with the time.
+    // The fifth wrong code is the one that locks: the person is told straight away, with the time.
     await enterCode(page, bad);
     await expect(alertOf(page)).toContainText(/Too many tries\. For your safety, sign-in is paused\. You can try again at \d\d:\d\d\./);
+    // The locked challenge is forgotten, so trying again just starts over.
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+
+    // The correct code, sent straight after the five wrong ones, is still refused with the lock time.
+    const refused = await page.request.post('/api/auth/second-step', { data: { challengeId, code: real } });
+    expect(refused.status()).toBe(423);
+    expect(((await refused.json()) as { message: string }).message).toMatch(/try again in \d+ minutes?/);
+    expect(await page.context().cookies()).toEqual([]);
 
     await enterCode(page, real);
-    await expect(alertOf(page)).toContainText(/You can try again at \d\d:\d\d\./);
-    await expect(page).toHaveURL(/\/sign-in\/code$/);
+    await expect(page).toHaveURL(/\/sign-in$/);
 
     // The password step is refused too while locked.
     await page.goto('/sign-in');
@@ -191,6 +200,18 @@ test.describe('keyboard and sign out', () => {
     await expect(skip).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('main')).toBeFocused();
+  });
+
+  test('a failed sign-out is reported and the person stays signed in', async ({ page }) => {
+    await signInAs(page, 'member@example.test');
+    await page.route('**/api/auth/sign-out', (route) => route.fulfill({ status: 500, json: { message: 'x' } }));
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(alertOf(page)).toHaveText('We could not sign you out. Please try again.');
+    await expect(page).toHaveURL(/\/home$/);
+    await expect(page.getByRole('button', { name: 'Sign out' })).not.toHaveAttribute('aria-busy', 'true');
+    await page.unroute('**/api/auth/sign-out');
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
   });
 
   test('signing out returns to sign in and protects Home again', async ({ page }) => {

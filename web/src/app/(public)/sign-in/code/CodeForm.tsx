@@ -43,6 +43,8 @@ export function CodeForm() {
       router.refresh();
       return;
     }
+    // A locked or expired challenge cannot be finished: forget it, so the person starts again.
+    if (result.httpStatus === 423 || result.reason === 'expired') challenge.clear();
     setError(result.message);
     setBusy(false);
   }

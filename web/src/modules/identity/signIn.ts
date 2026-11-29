@@ -181,6 +181,10 @@ export function createSignIn(deps: SignInDeps) {
         // Ineligible accounts are not counted, so they never lock and look exactly like unknown emails.
         if (eligible) await recordAttempt(tx, acc.id, 'password', false, now);
         await audit('auth.sign_in.failed', { reason: 'bad_credentials' });
+        // The attempt that causes the lock says so at once (only eligible accounts record attempts, so this
+        // never reveals whether an email has an account).
+        const after = eligible ? await lockStatus(tx, acc.id, now) : ({ locked: false } as const);
+        if (after.locked) return { status: 'locked', until: after.until } as const;
         return { status: 'failed' } as const;
       }
 
@@ -256,6 +260,9 @@ export function createSignIn(deps: SignInDeps) {
         await tx.update(secondStepChallenge).set({ attempts }).where(eq(secondStepChallenge.id, ch.id));
         await recordAttempt(tx, accountId, 'second_step', false, now);
         await audit('auth.second_step.failed', { reason: 'bad_code', attempts });
+        // The fifth wrong code starts the lock: tell the person now, not on the next try.
+        const after = await lockStatus(tx, accountId, now);
+        if (after.locked) return { status: 'locked', until: after.until } as const;
         return { status: 'failed' } as const;
       }
 

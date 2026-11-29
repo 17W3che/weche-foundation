@@ -157,7 +157,9 @@ describe('startSignIn', () => {
   it('five wrong passwords lock; while locked it returns locked without checking the password', async () => {
     const { id, email } = await newAccount();
     const lockStart = clock;
-    for (let i = 0; i < 5; i++) expect(await auth.startSignIn({ email, password: `bad${i}` })).toEqual({ status: 'failed' });
+    for (let i = 0; i < 4; i++) expect(await auth.startSignIn({ email, password: `bad${i}` })).toEqual({ status: 'failed' });
+    // The fifth wrong password is the one that locks, and it says so straight away.
+    expect(await auth.startSignIn({ email, password: 'bad4' })).toEqual({ status: 'locked', until: new Date(lockStart.getTime() + 15 * MIN) });
     expect(await audits(id, 'auth.locked')).toHaveLength(1);
 
     const verify = vi.fn(scryptHasher.verify);
@@ -219,9 +221,13 @@ describe('finishSignIn', () => {
   it('five wrong codes lock; the correct code during the lock is refused with locked', async () => {
     const { id, email } = await newAccount();
     const { challengeId, code } = await passwordStep(email);
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       expect(await auth.finishSignIn({ challengeId, code: wrongCodeFor(code) })).toEqual({ status: 'failed' });
     }
+    // The fifth wrong code is the one that locks, and it says so straight away.
+    const fifth = await auth.finishSignIn({ challengeId, code: wrongCodeFor(code) });
+    expect(fifth.status).toBe('locked');
+    if (fifth.status === 'locked') expect(fifth.until.getTime()).toBe(clock.getTime() + 15 * MIN);
     expect(await audits(id, 'auth.second_step.failed')).toHaveLength(5);
     const locked = await audits(id, 'auth.locked');
     expect(locked).toHaveLength(1);

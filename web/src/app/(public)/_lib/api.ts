@@ -1,6 +1,6 @@
 import { messageForResponse, NETWORK_MESSAGE } from './messages';
 
-export type ApiResult = { kind: 'ok'; body: Record<string, unknown> } | { kind: 'error'; message: string };
+export type ApiResult = { kind: 'ok'; body: Record<string, unknown> } | { kind: 'error'; message: string; httpStatus: number | null; reason: string | null };
 
 /** POST JSON to the auth API. Network and unreadable replies become plain messages; nothing is thrown. */
 export async function postAuth(path: string, payload: Record<string, unknown>): Promise<ApiResult> {
@@ -12,7 +12,7 @@ export async function postAuth(path: string, payload: Record<string, unknown>): 
       body: JSON.stringify(payload),
     });
   } catch {
-    return { kind: 'error', message: NETWORK_MESSAGE };
+    return { kind: 'error', message: NETWORK_MESSAGE, httpStatus: null, reason: null };
   }
   let body: unknown = null;
   try {
@@ -21,7 +21,8 @@ export async function postAuth(path: string, payload: Record<string, unknown>): 
     // not JSON: handled below
   }
   if (response.ok && body !== null && typeof body === 'object') return { kind: 'ok', body: body as Record<string, unknown> };
-  return { kind: 'error', message: messageForResponse(response.status, body) };
+  const reason = body !== null && typeof body === 'object' && typeof (body as { status?: unknown }).status === 'string' ? (body as { status: string }).status : null;
+  return { kind: 'error', message: messageForResponse(response.status, body), httpStatus: response.status, reason };
 }
 
 /**
