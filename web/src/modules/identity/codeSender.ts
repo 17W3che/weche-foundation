@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
 /**
  * Delivers a second-step code to a person. No SMS or email provider is chosen
  * yet; this is the seam where one plugs in.
@@ -45,3 +48,40 @@ export const consoleCodeSender: CodeSender = {
     console.info(`[dev only] Second-step code for ${mask(to)}: ${code}`);
   },
 };
+
+/**
+ * End-to-end tests only: keeps the latest code per recipient in a JSON file
+ * (`{ "member@example.test": "123456" }`) so a browser test can read it. Never
+ * returned by `chooseCodeSender` in production.
+ */
+export function createFileCodeSender(file: string): CodeSender {
+  return {
+    async send(to, code) {
+      let current: Record<string, string> = {};
+      try {
+        current = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+      } catch {
+        // missing or unreadable file: start again
+      }
+      current[to] = code;
+      mkdirSync(dirname(file), { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, JSON.stringify(current), { mode: 0o600 });
+      renameSync(temp, file); // atomic, so a reader never sees half a file
+    },
+  };
+}
+
+/**
+ * Picks the sender for this process. The file sender needs E2E_CODE_FILE and is
+ * impossible in production: that combination throws, at startup (see
+ * src/instrumentation.ts) and again when sign-in is first loaded.
+ */
+export function chooseCodeSender(env: Record<string, string | undefined> = process.env): CodeSender {
+  const file = env.E2E_CODE_FILE;
+  if (!file) return consoleCodeSender;
+  if (env.NODE_ENV === 'production') {
+    throw new Error('E2E_CODE_FILE must never be set in production: it would write sign-in codes to disk.');
+  }
+  return createFileCodeSender(file);
+}

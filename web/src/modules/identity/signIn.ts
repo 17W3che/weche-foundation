@@ -4,7 +4,7 @@ import { withTransaction as defaultWithTransaction, type Tx } from '@/db/client'
 import { account, authSession, roleGrant, secondStepChallenge } from '@/db/schema';
 import type { Portal, Role } from '@/modules/access/roles';
 import { writeAudit } from '@/modules/audit/audit';
-import { consoleCodeSender, type CodeSender } from './codeSender';
+import { chooseCodeSender, type CodeSender } from './codeSender';
 import { isCodeValid, lockStatus, recordAttempt } from './lockout';
 import { scryptHasher, type Hasher } from './password';
 import { defaultPortal } from './portal';
@@ -323,8 +323,8 @@ export function createSignIn(deps: SignInDeps) {
   return { startSignIn, finishSignIn, readSession, revokeSession };
 }
 
-/** App-wide instance over the default database. The console sender works only in development. */
-const defaultSignIn = createSignIn({ withTransaction: defaultWithTransaction, sender: consoleCodeSender });
+/** App-wide instance over the default database. The console sender works only in development; the e2e file sender only with E2E_CODE_FILE outside production. */
+const defaultSignIn = createSignIn({ withTransaction: defaultWithTransaction, sender: chooseCodeSender() });
 
 export const startSignIn = defaultSignIn.startSignIn;
 export const finishSignIn = defaultSignIn.finishSignIn;
