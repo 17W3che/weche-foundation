@@ -31,3 +31,13 @@ export async function resetAuthState(): Promise<void> {
   }
   rmSync(CODE_FILE, { force: true });
 }
+
+/** Runs `fn` with a connection to the same guarded database (for read-only checks and rolled-back probes). */
+export async function withE2eSql<T>(fn: (sql: postgres.Sql) => Promise<T>): Promise<T> {
+  const sql = postgres(databaseUrl(), { max: 1, onnotice: () => {} });
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.end();
+  }
+}
