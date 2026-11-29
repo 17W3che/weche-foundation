@@ -322,10 +322,15 @@ export function createSignIn(deps: SignInDeps) {
     if (typeof token !== 'string' || token.length === 0 || token.length > 128) return;
     const now = clock();
     await withTransaction(async (tx) => {
-      await tx
+      const revoked = await tx
         .update(authSession)
         .set({ revokedAt: now })
-        .where(and(eq(authSession.tokenHash, sha256(token)), isNull(authSession.revokedAt)));
+        .where(and(eq(authSession.tokenHash, sha256(token)), isNull(authSession.revokedAt)))
+        .returning({ accountId: authSession.accountId });
+      // Only a real sign-out is audited; an unknown or already-revoked token writes nothing.
+      for (const { accountId } of revoked) {
+        await writeAudit(tx, { actorAccountId: accountId, action: 'auth.signed_out', detail: {} });
+      }
     });
   }
 

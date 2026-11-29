@@ -358,6 +358,24 @@ describe('sessions', () => {
   });
 });
 
+describe('sign-out audit', () => {
+  it('writes exactly one auth.signed_out row for the account; unknown or already-revoked tokens write none', async () => {
+    const { id, email } = await newAccount();
+    const { challengeId, code } = await passwordStep(email);
+    const res = await auth.finishSignIn({ challengeId, code });
+    if (res.status !== 'ok') throw new Error('expected ok');
+    await auth.revokeSession(res.session.token);
+    const rows = await audits(id, 'auth.signed_out');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].detail).toEqual({});
+
+    await auth.revokeSession(res.session.token); // already revoked
+    await expect(auth.revokeSession('not-a-real-token')).resolves.toBeUndefined();
+    expect(await audits(id, 'auth.signed_out')).toHaveLength(1);
+    expect(await audits(null, 'auth.signed_out')).toHaveLength(0);
+  });
+});
+
 describe('audit hygiene', () => {
   it('never contains a password, a code or a full email', async () => {
     const { email } = await newAccount();
