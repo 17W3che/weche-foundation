@@ -15,7 +15,7 @@ const variants: Record<ButtonProps['variant'], string> = {
 
 const sizes = {
   m: 'min-h-11 px-lg py-sm text-label',
-  s: 'min-h-9 px-md py-xs text-label',
+  s: 'min-h-11 px-md py-xs text-caption',
 };
 
 export function Button({

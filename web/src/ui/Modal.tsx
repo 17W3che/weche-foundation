@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 export type ModalProps = {
   open: boolean;
@@ -23,47 +23,72 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
   const openerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
 
+  // Capture the opener while rendering the open transition, before children (autoFocus) can take focus.
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  if (open && opener === null && typeof document !== 'undefined') {
+    setOpener(document.activeElement as HTMLElement | null);
+  } else if (!open && opener !== null) {
+    setOpener(null);
+  }
+
   useEffect(() => {
     onCloseRef.current = onClose;
+    openerRef.current = opener;
   });
 
   useEffect(() => {
     if (!open) return;
-    openerRef.current = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    const first = panel?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? panel)?.focus();
+    if (panel && !panel.contains(document.activeElement)) {
+      (panel.querySelector<HTMLElement>(FOCUSABLE) ?? panel).focus();
+    }
+
+    const focusables = () => Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+
+    function onKeyDown(e: globalThis.KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || !panel) return;
+      const items = focusables();
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!panel.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && (active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    function onFocusIn(e: FocusEvent) {
+      if (panel && e.target instanceof Node && !panel.contains(e.target)) {
+        (focusables()[0] ?? panel).focus();
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
     return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('focusin', onFocusIn);
       openerRef.current?.focus();
-      openerRef.current = null;
     };
   }, [open]);
 
   if (!open) return null;
-
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onCloseRef.current();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    const items = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
-    if (items.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const firstEl = items[0];
-    const lastEl = items[items.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey && (active === firstEl || active === panelRef.current)) {
-      e.preventDefault();
-      lastEl.focus();
-    } else if (!e.shiftKey && active === lastEl) {
-      e.preventDefault();
-      firstEl.focus();
-    }
-  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-lg">
@@ -73,7 +98,6 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
         className="flex w-full max-w-md flex-col gap-md rounded-lg border border-line bg-surface p-lg text-primary shadow-[var(--shadow-overlay)]"
       >
         <h2 id={titleId} className="text-h3">

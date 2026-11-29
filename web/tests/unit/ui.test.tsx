@@ -32,6 +32,19 @@ describe('Button', () => {
   });
 });
 
+describe('Button sizes', () => {
+  it('both sizes carry the 44px minimum', () => {
+    render(
+      <>
+        <Button variant="primary">M</Button>
+        <Button variant="primary" size="s">S</Button>
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'M' }).className).toContain('min-h-11');
+    expect(screen.getByRole('button', { name: 'S' }).className).toContain('min-h-11');
+  });
+});
+
 describe('Input', () => {
   it('requires a label at the type level', () => {
     // @ts-expect-error label is required
@@ -127,6 +140,57 @@ describe('Modal', () => {
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe('Modal robustness', () => {
+  it('Escape closes when focus is on document.body', async () => {
+    const onClose = vi.fn();
+    render(<Modal open title="T" onClose={onClose}><button>A</button></Modal>);
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('focus moved outside is pulled back in', () => {
+    render(
+      <>
+        <button>Outside</button>
+        <Modal open title="T" onClose={() => {}}><button>A</button></Modal>
+      </>,
+    );
+    screen.getByText('Outside').focus();
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  });
+
+  it('wraps both ways', async () => {
+    render(<Modal open title="T" onClose={() => {}}><button>First</button><button>Last</button></Modal>);
+    expect(document.activeElement).toBe(screen.getByText('First'));
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getByText('Last'));
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByText('First'));
+  });
+
+  it('an autoFocus child does not break restoration to the trigger', async () => {
+    function H() {
+      const [o, setO] = useState(false);
+      return (
+        <>
+          <button onClick={() => setO(true)}>Open it</button>
+          <Modal open={o} title="T" onClose={() => setO(false)}>
+            <input aria-label="Name" autoFocus />
+          </Modal>
+        </>
+      );
+    }
+    render(<H />);
+    const trigger = screen.getByText('Open it');
+    await userEvent.click(trigger);
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+    await userEvent.keyboard('{Escape}');
     expect(document.activeElement).toBe(trigger);
   });
 });
