@@ -70,6 +70,21 @@ describe('writeAudit', () => {
       ['camel resetToken', { resetToken: 'x' }],
       ['camel newPassword', { newPassword: 'x' }],
       ['secret', { secret: 'x' }],
+      ['otp_code', { otp_code: '1' }],
+      ['smsCode', { smsCode: '1' }],
+      ['one_time_code', { one_time_code: '1' }],
+      ['verification_code', { verification_code: '1' }],
+      ['totp_code', { totp_code: '1' }],
+      ['mfa_code', { mfa_code: '1' }],
+      ['2fa_code', { '2fa_code': '1' }],
+      ['accessToken', { accessToken: 'x' }],
+      ['ACCESSTOKEN', { ACCESSTOKEN: 'x' }],
+      ['apikey', { apikey: 'x' }],
+      ['authorization', { authorization: 'x' }],
+      ['password_hash', { password_hash: 'x' }],
+      ['passwordConfirm', { passwordConfirm: 'x' }],
+      ['tokenCount', { tokenCount: 2 }],
+      ['passwords plural', { passwords: [] }],
       ['otp', { otp: '1' }],
       ['nested object', { nested: { code: '1' } }],
       ['deeply nested', { a: { b: { c: { token: 't' } } } }],
@@ -89,12 +104,36 @@ describe('writeAudit', () => {
         writeAudit(tx, {
           actorAccountId: null,
           action: 'auth.locked',
-          detail: { account_id: 'a', postcode_area: 'N1', status_code: 401, tokenCount: 2, codes_issued: 3, list: [{ ok: true }, 'password'] },
+          detail: { account_id: 'a', postcode_area: 'N1', status_code: 401, codes_issued: 3, list: [{ ok: true }, 'password'] },
         }),
       );
       const [row] = await t.client.unsafe(`SELECT detail FROM audit_log ORDER BY id DESC LIMIT 1`);
       expect(row.detail.postcode_area).toBe('N1');
     });
+  });
+
+  it('rolls back an earlier audit row when a later DB error occurs in the same transaction', async () => {
+    const before = await count();
+    await expect(
+      t.withTransaction(async (tx) => {
+        await writeAudit(tx, { actorAccountId: null, action: 'auth.sign_in.failed' });
+        await writeAudit(tx, {
+          actorAccountId: '00000000-0000-0000-0000-000000000000',
+          action: 'auth.locked',
+        });
+      }),
+    ).rejects.toThrow();
+    expect(await count()).toBe(before);
+  });
+
+  it('rejects non-serialisable detail with a clear error', async () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    for (const detail of [cyclic, { n: BigInt(1) }]) {
+      await expect(
+        t.withTransaction((tx) => writeAudit(tx, { actorAccountId: null, action: 'auth.locked', detail })),
+      ).rejects.toThrow('audit detail must be JSON-serialisable and acyclic');
+    }
   });
 
   describe('action names', () => {
