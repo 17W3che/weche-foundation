@@ -47,13 +47,17 @@ Next 16.4.6, React and React DOM 19.3.0, TypeScript 5.9.3, Tailwind CSS 4.3.3 (w
 - **Overline text is 12px**, as MASTER.md specifies, although MASTER.md also says minimum text is 13px. This is a design-system contradiction to resolve (one token and one test).
 - **`challengeId` is kept in `sessionStorage`** between the two steps (it is a single-use, short-lived handle, not a session).
 - **`proxy.ts` is used instead of `middleware.ts`** (Next 16 naming). It needs a matcher entry per new route and duplicates the cookie-name constant.
-- Locks: five wrong codes lock the account for 15 minutes. The fifth wrong code answers with the lock time.
+- Locks: wrong passwords and wrong codes count together toward five consecutive failures; five lock the account for 15 minutes. The failure that causes the lock answers with the lock time.
+- **Sessions: 60 minutes absolute; Committee portal requires sign-in within the last 30 minutes (per build-plan section 7).** Implemented as `SESSION_TTL_MS` (60 minutes from sign-in) and `COMMITTEE_SESSION_MAX_MS` (30 minutes, `modules/identity/sessionAge.ts`), checked by `PortalGate` for the committee portal; an older session is sent to `/sign-in` (which shows the form to a Committee member in that state, so they can sign in again). An absolute 60-minute limit will annoy older users: a sliding idle timeout with renewal is a follow-up and a product decision.
+- Sign-out is audited as `auth.signed_out` (only when a live session was actually revoked).
+- Database constraints (migration 0004): `account.status` is `active` or `disabled`; one `role_grant` per account and role; `second_step_challenge.attempts >= 0`.
 
 ## 5. Security notes for production
 
 - The app database role must not own the tables and must not hold TRIGGER or DDL privileges. Run migrations under a separate owner role. `REVOKE UPDATE, DELETE, TRUNCATE ON audit_log FROM <app role>` (and consider the same for `auth_attempt`, which has no append-only trigger). The triggers on `audit_log` are a second line, not the first.
 - `APP_URL` must be set in production behind a proxy (the Origin check depends on it).
 - `AUTH_SECRET` is required, at least 32 characters, and must not be the dev placeholder.
+- **Production sign-in cannot complete until a real CodeSender (SMS/email provider) is wired: the app fails closed.** Today the password step ends in a 500 in production because no sender exists.
 - **Product decision needed:** five wrong passwords on a real account reveal "locked" and lock the owner out for 15 minutes. That lets anyone confirm an account exists and lock its owner out. Accepted for sprint 1; decide the policy before real members use it.
 
 ## 6. Follow-ups
@@ -67,7 +71,10 @@ Next 16.4.6, React and React DOM 19.3.0, TypeScript 5.9.3, Tailwind CSS 4.3.3 (w
 - Real SMS and email `CodeSender` (providers still to choose; Africa's Talking proposed for SMS). The console and file senders are stand-ins.
 - Password reset flow.
 - Escalating lock length (about 480 code guesses a day are possible with a known password).
-- Session pruning and idle timeout.
+- Session pruning, and a sliding idle timeout with renewal (replacing the absolute 60 minutes; a product decision).
+- Cookie prefix `__Host-` in production.
+- Measure scrypt plus lock-replay p99 against the 300 ms padding floor, and send codes outside the padded window (queue).
+- Keep one source of lock-message wording when a second client appears.
 - Case-insensitive email uniqueness.
 - `forbidden()` and a real HTTP 403 (`/403` and guarded redirects answer 200 today; needs `authInterrupts`).
 - CSRF tokens for later non-JSON forms (JSON-only plus Origin check covers sign-in today).
@@ -76,14 +83,20 @@ Next 16.4.6, React and React DOM 19.3.0, TypeScript 5.9.3, Tailwind CSS 4.3.3 (w
 - Task 1: AGENTS.md and README.md are create-next-app boilerplate; `next.config.ts` has experimental `cacheComponents`/`partialPrefetching`; CI Node 22 vs local newer; CI runs twice on PR branches.
 - Task 2: `@theme inline` self-referencing spacing/radius is fragile; ambiguous aliases (`bg-primary` paints text colour, `--color-danger` is the action colour); no chart aliases; `--family-*` tokens not mapped in `@theme inline`; placeholder H1 uses Fraunces though MASTER says Inter.
 - Task 3: Modal has no visible close control or `aria-describedby`; `disabled:opacity-50` contrast; Modal captures opener during render (use `useLayoutEffect`), two simultaneous modals fight focus, Escape not gated on `defaultPrevented`, no `inert` on siblings, StrictMode untested.
-- Task 4: hand-edited 0000 migration risk undocumented in code; some UPDATE/DELETE tests depend on an earlier test's row; `TEST_DATABASE_URL` not guarded against `weche_dev`; `afterAll` should use `t?.cleanup()`; no test for `withTransaction` rollback; db Proxy traps only `get`.
+- Task 4: hand-edited 0000 migration risk undocumented in code; some UPDATE/DELETE tests depend on an earlier test's row; `TEST_DATABASE_URL` not guarded against `weche_dev`; `afterAll` should use `t?.cleanup()`; db Proxy traps only `get`.
 - Task 5: `api_key`/`apiKey` not covered by the audit denylist (only `apikey`); consecutive-capital camelCase (`OTPCode`) not split; scan is key-only by design.
 - Task 6: unknown runtime role strings throw TypeError (fails closed as 500, not 403; use `Object.hasOwn`); unknown-role tests are type-level only. Callers must filter by account status and load roles only from the database.
-- Task 7: `isCodeValid` is true when `issuedAt` is in the future; `now` is taken before the row lock; O(n) attempt replay; `FOR UPDATE` could be `FOR NO KEY UPDATE`; READ COMMITTED assumption undocumented; test gaps (success during lock then expiry, tiebreak).
-- Task 8: locked-then-disabled account still answers "locked"; seed only refuses `NODE_ENV=production`; audit hygiene scan covers only the quoted code form and there is no audit-write-failure rollback test in sign-in tests; client `x-request-id` is stored as given (shape-checked); no tests for `Origin: null`, look-alike origins, sign-out 415/403; password timing guard (<20ms) is flaky-ish.
+- Task 7: `now` is taken before the row lock; O(n) attempt replay; `FOR UPDATE` could be `FOR NO KEY UPDATE`; READ COMMITTED assumption undocumented; test gaps (success during lock then expiry, tiebreak).
+- Task 8: locked-then-disabled account still answers "locked"; seed only refuses `NODE_ENV=production`; audit hygiene scan covers only the quoted code form; client `x-request-id` is stored as given (shape-checked); no tests for `Origin: null`, look-alike origins, sign-out 415/403; password timing guard (<20ms) is flaky-ish.
 - Task 9: sign-in flash for signed-in users; playwright.config hard-codes the dev `AUTH_SECRET`; AppShell active item passed statically.
 - CI: the e2e job (database `weche_e2e`) has not been run on GitHub yet.
 
-## 7. What sprint 2 needs next
+## 7. Plan drift that needs your acceptance
+
+1. **The second step is hand-built**, although build-plan section 14 said not to hand-build auth. better-auth could not join our transaction, stores OTPs in plain text by default and duplicated lockout. A security review of the sign-in code is recommended before launch (build-plan section 7).
+2. **Not implemented in Sprint 1** (planned in Global Constraints / section 7, now follow-ups): recovery codes, 30-day trusted devices and rate limits.
+3. **Additions beyond the plan:** the `auth.second_step.issued` and `auth.signed_out` audit actions; the `auth_attempt`, `second_step_challenge` and `auth_session` tables; `PortalGate` and `PortalScope`.
+
+## 8. What sprint 2 needs next
 
 Families, households, people and relationships (schema and API), loading the 15 families, the whole-tree view, and invitations (an invited person reaches the account step). Also: choose the SMS and email providers by the end of sprint 2, decide the lock-out policy above, and do the "must before sprint 2 data" item first.

@@ -210,6 +210,8 @@ Also needed part-time: someone for testing and for plain-language review of mess
 Sprint 1 decisions:
 - Library choice: better-auth was evaluated and not adopted; sign-in uses scrypt with our own challenge, session and attempt tables so each sign-in and its audit entry commit together. Drizzle ORM and Postgres for data.
 - Landing rule: everyone lands on Home (Family); people with the committee role get an "Open committee portal" link.
+- Sessions: 60 minutes absolute; the Committee portal requires a sign-in within the last 30 minutes (section 7). A sliding idle timeout with renewal is a follow-up and a product decision.
+- Plan drift that needs your acceptance: (i) the second step is hand-built (section 14 said not to) because better-auth could not join our transaction, stores OTPs in plain text and duplicated lockout, so a security review of the sign-in code is recommended before launch; (ii) recovery codes, 30-day trusted devices and rate limits are not implemented in Sprint 1 (follow-ups); (iii) additions beyond the plan: `auth.second_step.issued` and `auth.signed_out` audit actions, `auth_attempt`/`second_step_challenge`/`auth_session` tables, PortalGate/PortalScope.
 - Product decisions pending: lock-out policy (five wrong passwords reveal "locked" and lock the owner out for 15 minutes), SMS and email providers, password reset flow, and the Overline text size (12px vs the 13px minimum in the design system).
 
 Pilot starts at the end of week 10, with one friendly family, and runs while sprint 6 hardens.
