@@ -174,6 +174,17 @@ describe('startSignIn', () => {
     expect(res).toEqual({ status: 'failed' });
   });
 
+  it('signs in again once the lock has expired, with a fresh challenge', async () => {
+    const { email } = await newAccount();
+    for (let i = 0; i < 5; i++) await auth.startSignIn({ email, password: `bad${i}` });
+    const locked = await auth.startSignIn({ email, password: SEED_PASSWORD });
+    if (locked.status !== 'locked') throw new Error('expected locked');
+    clock = new Date(locked.until.getTime() + 1000);
+    const { challengeId, code } = await passwordStep(email);
+    expect(challengeId).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await auth.finishSignIn({ challengeId, code })).status).toBe('ok');
+  });
+
   it('unknown email never reports locked', async () => {
     for (let i = 0; i < 7; i++) {
       expect(await auth.startSignIn({ email: 'void@nowhere.test', password: `p${i}` })).toEqual({ status: 'failed' });
@@ -264,6 +275,15 @@ describe('finishSignIn', () => {
     const second = await passwordStep(email);
     expect(await auth.finishSignIn(first)).toEqual({ status: 'failed' });
     expect((await auth.finishSignIn(second)).status).toBe('ok');
+  });
+
+  it('a challenge with 5 failed attempts is refused without comparing the code', async () => {
+    const { id, email } = await newAccount();
+    const { challengeId, code } = await passwordStep(email);
+    await t.client.unsafe(`UPDATE second_step_challenge SET attempts = 5 WHERE id = $1`, [challengeId]);
+    expect(await auth.finishSignIn({ challengeId, code })).toEqual({ status: 'failed' });
+    expect((await audits(id, 'auth.second_step.failed')).at(-1)!.detail).toEqual({ reason: 'too_many_attempts' });
+    expect(await audits(id, 'auth.sign_in.succeeded')).toHaveLength(0);
   });
 
   it('unknown or malformed challenge ids fail', async () => {

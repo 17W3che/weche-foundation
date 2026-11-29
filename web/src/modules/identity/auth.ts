@@ -40,6 +40,8 @@ const MESSAGES = {
   secondStep: 'We have sent you a 6-digit code. Please enter it to finish signing in.',
   badCode: 'That code is not right. Please check it and try again.',
   expired: 'That code has expired. Please sign in again to get a new code.',
+  unsupported: 'Please send the form as JSON.',
+  forbidden: 'This request did not come from the Weche Foundation site, so we have stopped it.',
   error: 'Something went wrong on our side. Please try again in a few minutes.',
   notFound: 'Not found.',
   signedOut: 'You have signed out.',
@@ -96,6 +98,28 @@ function cookieValue(request: Request, name: string): string | undefined {
     if (k === name) return rest.join('=');
   }
   return undefined;
+}
+
+/** Only `application/json` (any parameters, e.g. charset). Forms and text/plain cannot be sent cross-site without a CORS preflight. */
+function isJson(request: Request): boolean {
+  const type = request.headers.get('content-type');
+  return type !== null && type.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
+/** A present Origin must be the app's own (APP_URL) or the request's own origin; a missing Origin is allowed. */
+function isAllowedOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (origin === null) return true;
+  const allowed = new Set([new URL(request.url).origin]);
+  const appUrl = process.env.APP_URL;
+  if (appUrl) {
+    try {
+      allowed.add(new URL(appUrl).origin);
+    } catch {
+      // ignore a malformed APP_URL; the request origin still applies
+    }
+  }
+  return allowed.has(origin);
 }
 
 function requestIdOf(request: Request): string {
@@ -161,6 +185,10 @@ export function createAuthHandler(api: AuthApi) {
   return async function handle(request: Request, path: readonly string[]): Promise<Response> {
     try {
       const route = path.join('/');
+      if (!['sign-in', 'second-step', 'sign-out'].includes(route)) return json(404, { message: MESSAGES.notFound });
+      // Login CSRF defences, checked before the body is read or any sign-in logic runs.
+      if (!isAllowedOrigin(request)) return json(403, { status: 'forbidden', message: MESSAGES.forbidden });
+      if (!isJson(request)) return json(415, { status: 'unsupported', message: MESSAGES.unsupported });
       if (route === 'sign-in') return await signIn(request);
       if (route === 'second-step') return await secondStep(request);
       if (route === 'sign-out') return await signOut(request);

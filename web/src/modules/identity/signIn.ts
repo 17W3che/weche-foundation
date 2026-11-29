@@ -69,6 +69,8 @@ export const MIN_SIGN_IN_DURATION_MS = 300;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_RE = /^\d{6}$/;
+/** Wrong codes allowed per challenge before it stops accepting any code. */
+const MAX_CHALLENGE_ATTEMPTS = 5;
 const MAX_EMAIL = 254;
 const MAX_PASSWORD = 1024;
 
@@ -241,6 +243,11 @@ export function createSignIn(deps: SignInDeps) {
         // Not a guess, so not counted towards the lock.
         await audit('auth.second_step.failed', { reason: 'expired' });
         return { status: 'expired' } as const;
+      }
+      if (ch.attempts >= MAX_CHALLENGE_ATTEMPTS) {
+        // A challenge is dead after 5 wrong codes, even if the account lock has since expired.
+        await audit('auth.second_step.failed', { reason: 'too_many_attempts' });
+        return { status: 'failed' } as const;
       }
 
       const matches = hexEqual(ch.codeHash, codeHash(ch.id, code)) && CODE_RE.test(code);

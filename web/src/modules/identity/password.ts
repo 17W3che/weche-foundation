@@ -17,8 +17,11 @@ const R = 8;
 const P = 1;
 const KEY_LEN = 64;
 const SALT_LEN = 16;
-/** Bounds on parameters accepted from a stored hash (guards against tampered rows). */
+/** Bounds on parameters accepted from a stored hash (guards against tampered rows and CPU/memory abuse). */
+const MIN_LOG_N = 14;
 const MAX_LOG_N = 20;
+const MAX_R = 16;
+const MAX_P = 4;
 
 function derive(password: string, salt: Buffer, logN: number, r: number, p: number, keyLen: number): Promise<Buffer> {
   const N = 2 ** logN;
@@ -43,7 +46,7 @@ async function verify(password: string, stored: string): Promise<boolean> {
   const m = PHC.exec(stored);
   if (!m) return false;
   const [logN, r, p] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  if (logN < 1 || logN > MAX_LOG_N || r < 1 || p < 1) return false;
+  if (logN < MIN_LOG_N || logN > MAX_LOG_N || r < 1 || r > MAX_R || p < 1 || p > MAX_P) return false;
   const salt = Buffer.from(m[4], 'base64');
   const expected = Buffer.from(m[5], 'base64');
   if (expected.length < 16) return false;

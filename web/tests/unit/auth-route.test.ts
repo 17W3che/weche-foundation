@@ -133,7 +133,7 @@ describe('other routes', () => {
     const { api, handle } = setup();
     const req = new Request('http://localhost:3000/api/auth/sign-out', {
       method: 'POST',
-      headers: { cookie: `${SESSION_COOKIE}=abc` },
+      headers: { cookie: `${SESSION_COOKIE}=abc`, 'content-type': 'application/json' },
     });
     const res = await handle(req, ['sign-out']);
     expect(res.status).toBe(200);
@@ -154,5 +154,75 @@ describe('other routes', () => {
     spy.mockRestore();
     expect(res.status).toBe(500);
     expect(await res.text()).not.toContain('exploded');
+  });
+});
+
+describe('login CSRF defences', () => {
+  const okBody = { challengeId: 'c-1', code: '123456' };
+
+  it('rejects a text/plain body that parses as JSON with 415, no cookie and no sign-in call', async () => {
+    const { api, handle } = setup();
+    for (const path of ['sign-in', 'second-step']) {
+      const res = await handle(
+        new Request(`http://localhost:3000/api/auth/${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'text/plain' },
+          body: JSON.stringify({ email: 'a@example.test', password: 'right', ...okBody }),
+        }),
+        [path],
+      );
+      expect(res.status).toBe(415);
+      expect(res.headers.get('set-cookie')).toBeNull();
+      expect((await res.json()).message).toEqual(expect.any(String));
+    }
+    expect(api.startSignIn).not.toHaveBeenCalled();
+    expect(api.finishSignIn).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing content type with 415', async () => {
+    const { api, handle } = setup();
+    const res = await handle(new Request('http://localhost:3000/api/auth/sign-in', { method: 'POST', body: '{}' }), ['sign-in']);
+    expect(res.status).toBe(415);
+    expect(api.startSignIn).not.toHaveBeenCalled();
+  });
+
+  it('accepts application/json; charset=utf-8', async () => {
+    const { handle } = setup();
+    const res = await handle(post('second-step', okBody, undefined, { 'content-type': 'application/json; charset=utf-8' }), ['second-step']);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain(SESSION_COOKIE);
+  });
+
+  it('rejects a foreign Origin with 403, no cookie and no sign-in call', async () => {
+    const { api, handle } = setup();
+    const res = await handle(post('second-step', okBody, undefined, { origin: 'https://evil.example' }), ['second-step']);
+    expect(res.status).toBe(403);
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(api.finishSignIn).not.toHaveBeenCalled();
+  });
+
+  it("accepts the request's own Origin", async () => {
+    const { handle } = setup();
+    const res = await handle(post('second-step', okBody, undefined, { origin: 'http://localhost:3000' }), ['second-step']);
+    expect(res.status).toBe(200);
+  });
+
+  it('accepts the APP_URL origin (e.g. behind a proxy)', async () => {
+    const { handle } = setup();
+    const before = process.env.APP_URL;
+    process.env.APP_URL = 'https://weche.example';
+    try {
+      const res = await handle(post('second-step', okBody, 'http://internal:3000', { origin: 'https://weche.example' }), ['second-step']);
+      expect(res.status).toBe(200);
+    } finally {
+      if (before === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = before;
+    }
+  });
+
+  it('accepts a request with no Origin header', async () => {
+    const { handle } = setup();
+    const res = await handle(post('second-step', okBody), ['second-step']);
+    expect(res.status).toBe(200);
   });
 });
