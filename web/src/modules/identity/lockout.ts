@@ -118,8 +118,10 @@ export async function lockStatus(tx: Tx, accountId: string, now: Date = new Date
 
 /**
  * A second-step code is valid up to and including 10 minutes after issue
- * (exactly 10:00 is still valid; 10:00.001 is not).
+ * (exactly 10:00 is still valid; 10:00.001 is not). A code "issued" after
+ * `now` (clock skew or a tampered row) is never valid.
  */
 export function isCodeValid(issuedAt: Date, now: Date): boolean {
-  return now.getTime() - issuedAt.getTime() <= CODE_TTL_MS;
+  const elapsed = now.getTime() - issuedAt.getTime();
+  return elapsed >= 0 && elapsed <= CODE_TTL_MS;
 }

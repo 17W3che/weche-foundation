@@ -191,4 +191,6 @@ describe('isCodeValid', () => {
   it('is true at exactly 10:00 (inclusive)', () => expect(isCodeValid(issued, after(10 * 60 * 1000))).toBe(true));
   it('is false at 10:01', () => expect(isCodeValid(issued, after((10 * 60 + 1) * 1000))).toBe(false));
   it('is true immediately', () => expect(isCodeValid(issued, issued)).toBe(true));
+  it('is false when issued in the future (clock skew or tampering)', () =>
+    expect(isCodeValid(after(1), issued)).toBe(false));
 });
