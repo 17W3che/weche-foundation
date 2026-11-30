@@ -109,11 +109,11 @@ test.describe('signing in', () => {
     await expect(page.locator('[tabindex="-1"]:focus')).toContainText('do not match');
   });
 
-  test('the reset link leads to honest contact-the-secretary text', async ({ page }) => {
+  test('the reset link leads to the reset page', async ({ page }) => {
     await page.goto('/sign-in');
     await page.getByRole('link', { name: 'Forgot your password?' }).click();
     await expect(page).toHaveURL(/\/reset$/);
-    await expect(page.getByText('To reset your password, please contact the foundation secretary.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
     await page.getByRole('link', { name: 'Back to sign in' }).click();
     await expect(page).toHaveURL(/\/sign-in$/);
   });

@@ -18,18 +18,21 @@ function databaseUrl(): string {
 }
 
 export const CODE_FILE = process.env.E2E_CODE_FILE ?? '.e2e/last-code.json';
+export const MAIL_FILE = process.env.E2E_MAIL_FILE ?? '.e2e/mail.json';
 
-/** Clears attempts (which unlocks every account), challenges and sessions, and forgets saved codes. */
+/** Clears attempts (which unlocks every account), challenges, sessions and reset links, and forgets saved codes and emails. */
 export async function resetAuthState(): Promise<void> {
   const sql = postgres(databaseUrl(), { max: 1, onnotice: () => {} });
   try {
     await sql`DELETE FROM auth_attempt`;
     await sql`DELETE FROM second_step_challenge`;
     await sql`DELETE FROM auth_session`;
+    await sql`DELETE FROM password_reset`;
   } finally {
     await sql.end();
   }
   rmSync(CODE_FILE, { force: true });
+  rmSync(MAIL_FILE, { force: true });
 }
 
 /** Runs `fn` with a connection to the same guarded database (for read-only checks and rolled-back probes). */

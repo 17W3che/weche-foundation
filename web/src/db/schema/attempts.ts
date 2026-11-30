@@ -4,6 +4,7 @@ import { account } from './identity';
 
 // One row per sign-in step attempt. `at` is supplied by the caller (injected
 // clock), so it is not defaulted from the database clock in application code.
+// kind 'reset' is not an attempt: it marks a successful password reset and starts the count afresh (see lockout.ts).
 export const authAttempt = pgTable(
   'auth_attempt',
   {
@@ -18,6 +19,6 @@ export const authAttempt = pgTable(
   },
   (t) => [
     index('auth_attempt_account_at_idx').on(t.accountId, t.at.desc()),
-    check('auth_attempt_kind_check', sql`${t.kind} in ('password', 'second_step')`),
+    check('auth_attempt_kind_check', sql`${t.kind} in ('password', 'second_step', 'reset')`),
   ],
 );

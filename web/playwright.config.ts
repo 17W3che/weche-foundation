@@ -31,6 +31,7 @@ export default defineConfig({
       AUTH_SECRET: process.env.AUTH_SECRET ?? 'dev-only-secret-change-me-0123456789abcdef',
       APP_URL: BASE_URL,
       E2E_CODE_FILE: '.e2e/last-code.json', // same default as tests/e2e/helpers/db.ts
+      E2E_MAIL_FILE: '.e2e/mail.json', // same default as tests/e2e/helpers/db.ts
       NODE_ENV: 'development',
     },
   },

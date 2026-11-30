@@ -3,6 +3,7 @@ import type { Tx } from '@/db/client';
 import { authAttempt } from '@/db/schema';
 import { writeAudit } from '@/modules/audit/audit';
 
+const RESET_KIND = 'reset';
 export type AttemptKind = 'password' | 'second_step';
 export type LockStatus = { locked: false } | { locked: true; until: Date };
 
@@ -15,6 +16,7 @@ export const CODE_TTL_MS = 10 * 60 * 1000;
 
 interface Row {
   id: number;
+  kind: string;
   succeeded: boolean;
   at: Date;
 }
@@ -45,6 +47,13 @@ function replay(rows: Row[]): Replay {
   let lockedUntil: Date | null = null;
   let lockedByAttemptId: number | null = null;
   for (const row of rows) {
+    if (row.kind === RESET_KIND) {
+      // A completed password reset: whoever did it proved they control the mailbox, so the count and any lock start afresh.
+      failures = 0;
+      lockedUntil = null;
+      lockedByAttemptId = null;
+      continue;
+    }
     if (lockedUntil && row.at < lockedUntil) continue; // during a lock: ignored
     if (row.succeeded) {
       failures = 0;
@@ -64,7 +73,7 @@ function replay(rows: Row[]): Replay {
 
 async function loadAttempts(tx: Tx, accountId: string): Promise<Row[]> {
   return tx
-    .select({ id: authAttempt.id, succeeded: authAttempt.succeeded, at: authAttempt.at })
+    .select({ id: authAttempt.id, kind: authAttempt.kind, succeeded: authAttempt.succeeded, at: authAttempt.at })
     .from(authAttempt)
     .where(eq(authAttempt.accountId, accountId))
     .orderBy(asc(authAttempt.at), asc(authAttempt.id));
@@ -107,6 +116,15 @@ export async function recordAttempt(
       detail: { kind, attempts: MAX_FAILURES },
     });
   }
+}
+
+/**
+ * Starts the failure count afresh and lifts any lock (used by a completed password reset). The earlier
+ * attempt rows and their audit rows stay: a marker row is added, nothing is deleted.
+ */
+export async function clearLockout(tx: Tx, accountId: string, now: Date = new Date()): Promise<void> {
+  await tx.execute(sql`SELECT id FROM account WHERE id = ${accountId} FOR UPDATE`);
+  await tx.insert(authAttempt).values({ accountId, kind: RESET_KIND, succeeded: true, at: now });
 }
 
 /** Locked while `now` is before the end of the most recent lock. */

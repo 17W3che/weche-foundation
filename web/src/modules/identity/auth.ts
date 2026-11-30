@@ -52,16 +52,16 @@ function lockedMessage(until: Date, now = new Date()): string {
   return `Too many tries. For your safety, sign-in is paused. Please try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
 }
 
-function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+export function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
   });
 }
 
-class BadRequest extends Error {}
+export class BadRequest extends Error {}
 
-async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
   if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) throw new BadRequest();
   let value: unknown;
@@ -74,7 +74,7 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   return value as Record<string, unknown>;
 }
 
-function stringField(body: Record<string, unknown>, key: string, max: number): string {
+export function stringField(body: Record<string, unknown>, key: string, max: number): string {
   const value = body[key];
   if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new BadRequest();
   return value;
@@ -101,13 +101,13 @@ function cookieValue(request: Request, name: string): string | undefined {
 }
 
 /** Only `application/json` (any parameters, e.g. charset). Forms and text/plain cannot be sent cross-site without a CORS preflight. */
-function isJson(request: Request): boolean {
+export function isJson(request: Request): boolean {
   const type = request.headers.get('content-type');
   return type !== null && type.split(';')[0].trim().toLowerCase() === 'application/json';
 }
 
 /** A present Origin must be the app's own (APP_URL, FAMILY_ORIGIN, COMMITTEE_ORIGIN) or the request's own origin; a missing Origin is allowed. */
-function isAllowedOrigin(request: Request): boolean {
+export function isAllowedOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (origin === null) return true;
   const allowed = new Set([new URL(request.url).origin]);
@@ -122,7 +122,7 @@ function isAllowedOrigin(request: Request): boolean {
   return allowed.has(origin);
 }
 
-function requestIdOf(request: Request): string {
+export function requestIdOf(request: Request): string {
   const given = request.headers.get('x-request-id');
   return given && REQUEST_ID_RE.test(given) ? given : randomUUID();
 }

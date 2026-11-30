@@ -55,3 +55,33 @@ export const challenge = {
     }
   },
 };
+
+/**
+ * The address typed on the reset form, kept for the "Check your email" page (and its resend button). Like the
+ * challenge above it stays in this tab's sessionStorage only: never in the URL, where it would reach logs and history.
+ */
+const RESET_EMAIL_KEY = 'weche.reset.email';
+
+export const resetEmail = {
+  save(email: string) {
+    try {
+      sessionStorage.setItem(RESET_EMAIL_KEY, email);
+    } catch {
+      // storage blocked: the sent page will send the person back to the form
+    }
+  },
+  read(): string | null {
+    try {
+      return sessionStorage.getItem(RESET_EMAIL_KEY);
+    } catch {
+      return null;
+    }
+  },
+  clear() {
+    try {
+      sessionStorage.removeItem(RESET_EMAIL_KEY);
+    } catch {
+      // ignore
+    }
+  },
+};
