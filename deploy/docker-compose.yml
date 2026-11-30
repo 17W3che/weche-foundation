@@ -35,7 +35,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM in .env}
     ports:
-      - "127.0.0.1:3100:3000"
+      - "127.0.0.1:3140:3000"
     networks: [internal, default]
 
   # One-off: docker compose run --rm tools  (migrations)
