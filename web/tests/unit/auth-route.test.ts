@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createAuthHandler, SESSION_COOKIE } from '@/modules/identity/auth';
 
 const until = new Date(Date.now() + 14 * 60 * 1000 + 5_000);
-const session = { token: 'tok_abcdefghijklmnopqrstuvwxyz0123456789ABCD', expiresAt: new Date(Date.now() + 3_600_000) };
+const session = { token: 'tok_abcdefghijklmnopqrstuvwxyz0123456789ABCD', expiresAt: new Date(Date.now() + 3_600_000), persistent: false };
 
-const longSession = { token: session.token, expiresAt: new Date(Date.now() + 30 * 24 * 3_600_000) };
+const longSession = { token: session.token, expiresAt: new Date(Date.now() + 30 * 24 * 3_600_000), persistent: true };
 
 function setup() {
   const api = {
@@ -96,7 +96,7 @@ describe('POST /api/auth/second-step', () => {
     expect(cookie).toMatch(/HttpOnly/);
     expect(cookie).toMatch(/SameSite=Lax/);
     expect(cookie).toMatch(/Path=\//);
-    expect(cookie).toMatch(/Max-Age=\d+/);
+    expect(cookie).not.toMatch(/Max-Age/); // not remembered: a browser-session cookie
     expect(cookie).not.toMatch(/Secure/);
   });
 
@@ -138,10 +138,10 @@ describe('POST /api/auth/second-step', () => {
     expect(api.finishSignIn).not.toHaveBeenCalled();
   });
 
-  it('the cookie lives as long as the session: about an hour here, 30 days when remembered', async () => {
+  it('without "Keep me signed in" the cookie has no Max-Age; remembered it lasts about 30 days', async () => {
     const { handle } = setup();
     const short = await handle(post('second-step', { challengeId: 'c-1', code: '123456' }), ['second-step']);
-    expect(Number(/Max-Age=(\d+)/.exec(short.headers.get('set-cookie')!)![1])).toBeLessThanOrEqual(3600);
+    expect(short.headers.get('set-cookie')).not.toMatch(/Max-Age/);
     const long = await handle(post('second-step', { challengeId: 'c-1', code: '654321', remember: true }), ['second-step']);
     expect(Number(/Max-Age=(\d+)/.exec(long.headers.get('set-cookie')!)![1])).toBeGreaterThan(29 * 24 * 3600);
   });

@@ -91,8 +91,9 @@ function isSecure(request: Request): boolean {
   return process.env.NODE_ENV === 'production' || new URL(request.url).protocol === 'https:';
 }
 
-function sessionCookie(value: string, maxAgeSeconds: number, secure: boolean): string {
-  return [`${SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSeconds}`, ...(secure ? ['Secure'] : [])].join(
+function sessionCookie(value: string, maxAgeSeconds: number | null, secure: boolean): string {
+  // No Max-Age = a browser-session cookie (the server's idle and 12 hour limits still apply).
+  return [`${SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', ...(maxAgeSeconds === null ? [] : [`Max-Age=${maxAgeSeconds}`]), ...(secure ? ['Secure'] : [])].join(
     '; ',
   );
 }
@@ -173,7 +174,7 @@ export function createAuthHandler(api: AuthApi) {
     const result = await api.finishSignIn({ challengeId, code, remember, requestId: requestIdOf(request) });
     switch (result.status) {
       case 'ok': {
-        const maxAge = Math.max(0, Math.floor((result.session.expiresAt.getTime() - Date.now()) / 1000));
+        const maxAge = result.session.persistent ? Math.max(0, Math.floor((result.session.expiresAt.getTime() - Date.now()) / 1000)) : null;
         return json(200, { status: 'ok', portal: result.portal }, { 'set-cookie': sessionCookie(result.session.token, maxAge, isSecure(request)) });
       }
       case 'locked':

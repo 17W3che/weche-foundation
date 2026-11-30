@@ -41,6 +41,8 @@ export interface SessionTicket {
   /** Goes in the HttpOnly cookie only. Never log it or return it in a body. */
   token: string;
   expiresAt: Date;
+  /** True when "Keep me signed in" applies: the cookie then gets a Max-Age; otherwise it is a browser-session cookie. */
+  persistent: boolean;
 }
 
 export type FinishSignInResult =
@@ -297,7 +299,7 @@ export function createSignIn(deps: SignInDeps) {
       const expiresAt = new Date(now.getTime() + sessionLimits(remember, roles).absoluteMs);
       await tx.insert(authSession).values({ accountId, tokenHash: sha256(token), createdAt: now, expiresAt, lastSeenAt: now, remember });
       await audit('auth.sign_in.succeeded', { method: 'password_second_step', remember });
-      return { status: 'ok', portal, session: { token, expiresAt } } as const;
+      return { status: 'ok', portal, session: { token, expiresAt, persistent: remember } } as const;
     });
   }
 
@@ -319,20 +321,34 @@ export function createSignIn(deps: SignInDeps) {
           expiresAt: authSession.expiresAt,
           lastSeenAt: authSession.lastSeenAt,
           remember: authSession.remember,
+          revokedAt: authSession.revokedAt,
+          endReason: authSession.endReason,
         })
         .from(authSession)
         .innerJoin(account, eq(account.id, authSession.accountId))
-        .where(and(eq(authSession.tokenHash, sha256(token)), isNull(authSession.revokedAt), eq(account.status, 'active')));
+        .where(and(eq(authSession.tokenHash, sha256(token)), eq(account.status, 'active')));
       if (!row) return { status: 'none' } as const;
+      // An ended session stays ended (a later role change cannot bring it back). Only an idle end is reported as expired.
+      if (row.revokedAt) return { status: row.endReason === 'idle' ? 'expired' : 'none' } as const;
       const roles = await rolesOf(tx, row.accountId);
       const verdict = sessionVerdict({ createdAt: row.createdAt, lastSeenAt: row.lastSeenAt, remember: row.remember, roles }, now);
-      if (verdict === 'idle') return { status: 'expired' } as const;
-      if (verdict === 'absolute' || row.expiresAt.getTime() <= now.getTime()) return { status: 'none' } as const;
+      const ended = verdict !== 'live' ? verdict : row.expiresAt.getTime() <= now.getTime() ? 'absolute' : null;
+      if (ended) {
+        const marked = await tx
+          .update(authSession)
+          .set({ revokedAt: now, endReason: ended })
+          .where(and(eq(authSession.id, row.id), isNull(authSession.revokedAt)))
+          .returning({ id: authSession.id });
+        if (marked.length > 0) await writeAudit(tx, { actorAccountId: row.accountId, action: 'auth.session.ended', detail: { reason: ended } });
+        return { status: ended === 'idle' ? 'expired' : 'none' } as const;
+      }
       // Guarded UPDATE: only the first read in each minute writes.
-      await tx
-        .update(authSession)
-        .set({ lastSeenAt: now })
-        .where(and(eq(authSession.id, row.id), lt(authSession.lastSeenAt, new Date(now.getTime() - LAST_SEEN_SLIDE_MS))));
+      if (now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_SLIDE_MS) {
+        await tx
+          .update(authSession)
+          .set({ lastSeenAt: now })
+          .where(and(eq(authSession.id, row.id), lt(authSession.lastSeenAt, new Date(now.getTime() - LAST_SEEN_SLIDE_MS))));
+      }
       return {
         status: 'active',
         session: { accountId: row.accountId, email: row.email, roles, createdAt: row.createdAt, expiresAt: row.expiresAt },

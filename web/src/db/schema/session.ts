@@ -46,6 +46,11 @@ export const authSession = pgTable(
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
     /** "Keep me signed in" as ticked at sign-in; it only takes effect for accounts without a committee-granting role. */
     remember: boolean('remember').notNull().default(false),
+    /** Why the session ended by itself ('idle' or 'absolute'; revoked_at is set with it). Null for a sign-out. Stops an ended session coming back when roles change. */
+    endReason: text('end_reason'),
   },
-  (t) => [index('auth_session_account_id_idx').on(t.accountId)],
+  (t) => [
+    index('auth_session_account_id_idx').on(t.accountId),
+    check('auth_session_end_reason_check', sql`${t.endReason} is null or ${t.endReason} in ('idle', 'absolute')`),
+  ],
 );

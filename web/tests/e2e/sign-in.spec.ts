@@ -199,7 +199,7 @@ test.describe('idle timeout and keep me signed in', () => {
     await expect(page.getByText('You were signed out')).toHaveCount(0);
   });
 
-  test('keep me signed in gives a family-only account a long cookie, and a session cookie of 12 hours otherwise', async ({ page }) => {
+  test('keep me signed in gives a family-only account a 30 day cookie', async ({ page }) => {
     await page.goto('/sign-in');
     await page.getByLabel('Email address').fill('member@example.test');
     await page.getByLabel('Password').fill(PASSWORD);
@@ -217,6 +217,12 @@ test.describe('idle timeout and keep me signed in', () => {
     await expect(page).toHaveURL(/\/home$/);
   });
 
+  test('unticked, the cookie is a browser-session cookie (no expiry)', async ({ page }) => {
+    await signInAs(page, 'member@example.test');
+    const cookie = (await page.context().cookies()).find((c) => c.name === 'weche_session')!;
+    expect(cookie.expires).toBe(-1);
+  });
+
   test('a committee account that ticks the box still ends after 60 idle minutes', async ({ page }) => {
     await page.goto('/sign-in');
     await page.getByLabel('Email address').fill('committee@example.test');
@@ -226,7 +232,7 @@ test.describe('idle timeout and keep me signed in', () => {
     await enterCode(page, await latestCode('committee@example.test'));
     await expect(page).toHaveURL(/\/home$/);
     const cookie = (await page.context().cookies()).find((c) => c.name === 'weche_session')!;
-    expect((cookie.expires - Date.now() / 1000) / 3600).toBeLessThanOrEqual(12.01);
+    expect(cookie.expires).toBe(-1); // remember cannot apply, so a browser-session cookie
     await makeSessionsIdle(61);
     await page.goto('/home');
     await expect(page).toHaveURL(/\/sign-in\?expired=1$/);

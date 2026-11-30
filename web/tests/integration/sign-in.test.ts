@@ -353,7 +353,7 @@ describe('sessions', () => {
     const { challengeId, code } = await passwordStep(email);
     const res = await auth.finishSignIn({ challengeId, code, remember: opts.remember });
     if (res.status !== 'ok') throw new Error('expected ok');
-    return { id, token: res.session.token, expiresAt: res.session.expiresAt };
+    return { id, token: res.session.token, expiresAt: res.session.expiresAt, persistent: res.session.persistent };
   }
   const seenAt = async (id: string) => {
     const [row] = await t.client.unsafe(`SELECT last_seen_at FROM auth_session WHERE account_id = $1 ORDER BY created_at DESC LIMIT 1`, [id]);
@@ -410,8 +410,9 @@ describe('sessions', () => {
   });
 
   it('remember me: a family-only account stays signed in for 7 days idle and gets a 30 day cap', async () => {
-    const { id, token, expiresAt } = await signedIn({ remember: true });
+    const { id, token, expiresAt, persistent } = await signedIn({ remember: true });
     expect(expiresAt.getTime()).toBe(clock.getTime() + REMEMBER_ABSOLUTE_LIMIT_MS);
+    expect(persistent).toBe(true);
     const [row] = await t.client.unsafe(`SELECT remember FROM auth_session WHERE account_id = $1`, [id]);
     expect(row.remember).toBe(true);
     advance(6 * 24 * 60 * MIN);
@@ -421,8 +422,9 @@ describe('sessions', () => {
   });
 
   it('remember me is ignored for a committee account: 60 idle minutes and a 12 hour cap', async () => {
-    const { id, token, expiresAt } = await signedIn({ roles: ['member', 'committee'], remember: true });
+    const { id, token, expiresAt, persistent } = await signedIn({ roles: ['member', 'committee'], remember: true });
     expect(expiresAt.getTime()).toBe(clock.getTime() + ABSOLUTE_LIMIT_MS);
+    expect(persistent).toBe(false);
     const [row] = await t.client.unsafe(`SELECT remember FROM auth_session WHERE account_id = $1`, [id]);
     expect(row.remember).toBe(false); // not stored when it cannot apply
     advance(59 * MIN);
@@ -436,6 +438,29 @@ describe('sessions', () => {
     await t.client.unsafe(`INSERT INTO role_grant (account_id, role) VALUES ($1, 'committee')`, [id]);
     advance(2 * 60 * MIN);
     expect(await auth.inspectSession(token)).toEqual({ status: 'expired' });
+  });
+
+  it('an ended session stays ended when the roles change back (idle)', async () => {
+    const { id, token } = await signedIn({ remember: true });
+    await t.client.unsafe(`INSERT INTO role_grant (account_id, role) VALUES ($1, 'committee')`, [id]);
+    advance(2 * 60 * MIN);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'expired' });
+    await t.client.unsafe(`DELETE FROM role_grant WHERE account_id = $1 AND role = 'committee'`, [id]);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'expired' }); // not resurrected, still reported as idle
+    expect(await auth.readSession(token)).toBeNull();
+  });
+
+  it('an ended session stays ended when the roles change back (hard cap)', async () => {
+    const { id, token } = await signedIn({ remember: true });
+    await t.client.unsafe(`INSERT INTO role_grant (account_id, role) VALUES ($1, 'committee')`, [id]);
+    // keep it busy past 12 hours so only the cap ends it
+    for (let i = 0; i < 13; i++) {
+      advance(59 * MIN);
+      await auth.readSession(token);
+    }
+    expect(await auth.inspectSession(token)).toEqual({ status: 'none' });
+    await t.client.unsafe(`DELETE FROM role_grant WHERE account_id = $1 AND role = 'committee'`, [id]);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'none' });
   });
 
   it('keeps the Committee 30-minute rule data: createdAt stays the sign-in time', async () => {

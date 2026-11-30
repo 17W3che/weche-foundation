@@ -1,0 +1,2 @@
+ALTER TABLE "auth_session" ADD COLUMN "end_reason" text;--> statement-breakpoint
+ALTER TABLE "auth_session" ADD CONSTRAINT "auth_session_end_reason_check" CHECK ("auth_session"."end_reason" is null or "auth_session"."end_reason" in ('idle', 'absolute'));
