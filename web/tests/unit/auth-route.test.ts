@@ -220,6 +220,21 @@ describe('login CSRF defences', () => {
     }
   });
 
+  it('accepts the committee origin from COMMITTEE_ORIGIN and still rejects a stranger', async () => {
+    const { handle } = setup();
+    const before = process.env.COMMITTEE_ORIGIN;
+    process.env.COMMITTEE_ORIGIN = 'https://admin.weche.example';
+    try {
+      const ok = await handle(post('second-step', okBody, 'http://internal:3000', { origin: 'https://admin.weche.example' }), ['second-step']);
+      expect(ok.status).toBe(200);
+      const bad = await handle(post('second-step', okBody, 'http://internal:3000', { origin: 'https://evil.example' }), ['second-step']);
+      expect(bad.status).toBe(403);
+    } finally {
+      if (before === undefined) delete process.env.COMMITTEE_ORIGIN;
+      else process.env.COMMITTEE_ORIGIN = before;
+    }
+  });
+
   it('accepts a request with no Origin header', async () => {
     const { handle } = setup();
     const res = await handle(post('second-step', okBody), ['second-step']);

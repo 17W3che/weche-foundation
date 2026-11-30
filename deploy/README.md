@@ -10,6 +10,9 @@ Server: 5.189.186.68 (shared with other projects). Folder: `~/weche`. SSH: `ssh 
    `docker compose run --rm tools npm run account:create -- name@example.com member,admin`
 5. The app listens on `172.18.0.1:3140` (the Docker bridge the shared Caddy sits on; not public). Routing the domain to it is done in the server's shared edge proxy (see below).
 
+## Two sites, one app
+`weche.afriye.co.ke` is the family site and `admin.afriye.co.ke` the committee site. Both proxy to the same container (`172.18.0.1:3140`); the app hands each portal's pages to its own site (`FAMILY_ORIGIN`, `COMMITTEE_ORIGIN`). Sessions are per host, so each site has its own sign-in. Both hosts need a block in the shared Caddyfile.
+
 ## Open: routing the domain
 Ports 80 and 443 belong to another project's Caddy (`akad-edge-caddy-1`, config not readable by our user). Either its owner adds a `weche.afriye.co.ke` block that proxies to this app, or we move to a proxy both projects share.
 

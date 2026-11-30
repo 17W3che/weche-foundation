@@ -10,7 +10,7 @@ async function SignedInRedirect() {
   // A Committee member whose session is too old for the Committee portal is sent here to sign in again,
   // so they must be allowed to see the form (otherwise /overview -> /sign-in -> /home never gets them back in).
   if (canOpen(session.roles, 'committee') && committeeSessionTooOld(session.createdAt, new Date())) return null;
-  redirect('/home');
+  redirect('/');
 }
 
 // Signed-in people have no reason to see sign-in again: send them Home (except for the stale-session case above).

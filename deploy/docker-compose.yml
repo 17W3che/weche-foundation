@@ -29,6 +29,8 @@ services:
       DATABASE_URL: postgres://weche:${DB_PASSWORD}@db:5432/weche
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in .env}
       APP_URL: https://weche.afriye.co.ke
+      FAMILY_ORIGIN: https://weche.afriye.co.ke
+      COMMITTEE_ORIGIN: https://admin.afriye.co.ke
       SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}

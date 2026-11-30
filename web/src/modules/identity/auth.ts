@@ -106,17 +106,17 @@ function isJson(request: Request): boolean {
   return type !== null && type.split(';')[0].trim().toLowerCase() === 'application/json';
 }
 
-/** A present Origin must be the app's own (APP_URL) or the request's own origin; a missing Origin is allowed. */
+/** A present Origin must be the app's own (APP_URL, FAMILY_ORIGIN, COMMITTEE_ORIGIN) or the request's own origin; a missing Origin is allowed. */
 function isAllowedOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (origin === null) return true;
   const allowed = new Set([new URL(request.url).origin]);
-  const appUrl = process.env.APP_URL;
-  if (appUrl) {
+  for (const value of [process.env.APP_URL, process.env.FAMILY_ORIGIN, process.env.COMMITTEE_ORIGIN]) {
+    if (!value) continue;
     try {
-      allowed.add(new URL(appUrl).origin);
+      allowed.add(new URL(value).origin);
     } catch {
-      // ignore a malformed APP_URL; the request origin still applies
+      // ignore a malformed value; the request origin still applies
     }
   }
   return allowed.has(origin);
