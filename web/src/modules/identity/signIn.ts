@@ -4,6 +4,7 @@ import { withTransaction as defaultWithTransaction, type Tx } from '@/db/client'
 import { account, authSession, roleGrant, secondStepChallenge } from '@/db/schema';
 import type { Portal, Role } from '@/modules/access/roles';
 import { writeAudit } from '@/modules/audit/audit';
+import { MAX_EMAIL, MAX_PASSWORD } from './limits';
 import { chooseCodeSender, type CodeSender } from './codeSender';
 import { isCodeValid, lockStatus, recordAttempt } from './lockout';
 import { scryptHasher, type Hasher } from './password';
@@ -74,8 +75,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CODE_RE = /^\d{6}$/;
 /** Wrong codes allowed per challenge before it stops accepting any code. */
 const MAX_CHALLENGE_ATTEMPTS = 5;
-const MAX_EMAIL = 254;
-const MAX_PASSWORD = 1024;
 
 export function normaliseEmail(email: string): string {
   return email.trim().toLowerCase();

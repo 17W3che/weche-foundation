@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { MAX_EMAIL, MAX_PASSWORD } from './limits';
 import type { FinishSignInResult, StartSignInResult } from './signIn';
 
 /**
@@ -27,8 +28,6 @@ export interface AuthApi {
 }
 
 const MAX_BODY_BYTES = 4096;
-const MAX_EMAIL = 254;
-const MAX_PASSWORD = 1024;
 const MAX_CHALLENGE_ID = 64;
 const MAX_CODE = 16;
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;

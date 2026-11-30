@@ -141,6 +141,40 @@ describe('requestPasswordReset', () => {
   });
 });
 
+describe('response time', () => {
+  it('does not wait for a slow mail server, for known or unknown addresses', async () => {
+    const delivered: string[] = [];
+    const slow = {
+      send: async (m: { to: string }) => {
+        await new Promise((r) => setTimeout(r, 2000));
+        delivered.push(m.to);
+      },
+    };
+    const { email } = await newAccount();
+    const timed = async (address: string) => {
+      const started = performance.now();
+      await requestPasswordReset(t.db, slow, { email: address, appUrl: APP_URL }, { now: () => at(0), minDurationMs: 300 });
+      return performance.now() - started;
+    };
+    const known = await timed(email);
+    const unknown = await timed('nobody-slow@example.test');
+    expect(known).toBeLessThan(900);
+    expect(unknown).toBeLessThan(900);
+    expect(Math.abs(known - unknown)).toBeLessThan(400);
+    await expect.poll(() => delivered, { timeout: 5000 }).toEqual([email]); // still delivered, after the response
+  });
+
+  it('lets the caller take over the send (Next after())', async () => {
+    const mailer = createMemoryMailer();
+    const { email } = await newAccount();
+    const deferred: Promise<void>[] = [];
+    await requestPasswordReset(t.db, mailer, { email, appUrl: APP_URL }, { now: () => at(0), minDurationMs: 0, defer: (p) => deferred.push(p) });
+    await Promise.all(deferred);
+    expect(deferred).toHaveLength(1);
+    expect(mailer.sent).toHaveLength(1);
+  });
+});
+
 describe('resetPassword', () => {
   async function requested() {
     const mailer = createMemoryMailer();
@@ -209,6 +243,20 @@ describe('resetPassword', () => {
     expect((await t.withTransaction((tx) => lockStatus(tx, id, at(5 * MIN)))).locked).toBe(false);
     await t.withTransaction((tx) => recordAttempt(tx, id, 'password', false, at(5 * MIN)));
     expect((await t.withTransaction((tx) => lockStatus(tx, id, at(5 * MIN + 1)))).locked).toBe(true);
+  });
+
+  it('lets exactly one of two simultaneous completions win', async () => {
+    const { id, token } = await requested();
+    const results = await Promise.all([complete(token, NEW_PASSWORD, at(MIN)), complete(token, 'another-password-77', at(MIN))]);
+    expect(results.map((r) => r.status).sort()).toEqual(['invalid', 'ok']);
+    expect(await auditFor('auth.password_reset.completed', id)).toHaveLength(1);
+  });
+
+  it('voids sign-in codes still waiting', async () => {
+    const { id, token } = await requested();
+    await t.client.unsafe(`INSERT INTO second_step_challenge (id, account_id, code_hash, issued_at) VALUES (gen_random_uuid(), $1, 'x', $2)`, [id, at(0).toISOString()]);
+    await complete(token, NEW_PASSWORD, at(MIN));
+    expect(await rows(`SELECT 1 FROM second_step_challenge WHERE account_id = $1 AND used_at IS NULL`, [id])).toHaveLength(0);
   });
 
   it('voids the account\'s other unused links', async () => {

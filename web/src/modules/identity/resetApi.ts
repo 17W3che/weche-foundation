@@ -7,6 +7,7 @@ import {
   requestIdOf,
   stringField,
 } from './auth';
+import { MAX_EMAIL, MAX_PASSWORD, MAX_TOKEN } from './limits';
 import type { ResetResult } from './passwordReset';
 
 /**
@@ -24,9 +25,6 @@ export interface ResetApi {
   resetPassword(input: { token: string; newPassword: string; requestId?: string }): Promise<ResetResult>;
 }
 
-const MAX_EMAIL = 254;
-const MAX_PASSWORD = 1024;
-const MAX_TOKEN = 128;
 
 export const RESET_MESSAGES = {
   sent: 'If there is an account for that email address, we have sent a link to reset the password. It works for 30 minutes.',
