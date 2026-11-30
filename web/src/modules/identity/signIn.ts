@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, sql } from 'drizzle-orm';
 import { withTransaction as defaultWithTransaction, type Tx } from '@/db/client';
 import { account, authSession, roleGrant, secondStepChallenge } from '@/db/schema';
 import type { Portal, Role } from '@/modules/access/roles';
@@ -9,6 +9,7 @@ import { chooseCodeSender, type CodeSender } from './codeSender';
 import { isCodeValid, lockStatus, recordAttempt } from './lockout';
 import { scryptHasher, type Hasher } from './password';
 import { defaultPortal } from './portal';
+import { LAST_SEEN_SLIDE_MS, rememberApplies, sessionLimits, sessionVerdict } from './sessionAge';
 
 /**
  * Password sign-in with a second step (a 6-digit code sent to the person).
@@ -29,7 +30,9 @@ import { defaultPortal } from './portal';
  *  - Every check, its attempt record and its audit row share one transaction
  *    that commits even when the outcome is a refusal (failures are return
  *    values, not exceptions). The code is sent only after the commit.
- *  - Sessions: 32 random bytes, only the SHA-256 hash stored, absolute expiry.
+ *  - Sessions: 32 random bytes, only the SHA-256 hash stored. A session ends after 60 minutes without activity
+ *    (sliding: `last_seen_at` moves forward at most once a minute) or 12 hours after sign-in; "Keep me signed in"
+ *    stretches that to 7 days and 30 days, for accounts without a committee-granting role only (see sessionAge.ts).
  */
 
 export type StartSignInResult = { status: 'second_step'; challengeId: string } | { status: 'failed' } | { status: 'locked'; until: Date };
@@ -45,6 +48,9 @@ export type FinishSignInResult =
   | { status: 'failed' }
   | { status: 'locked'; until: Date }
   | { status: 'expired' };
+
+/** What a cookie token is worth right now. `expired` is only an idle expiry: the person is told they were signed out. */
+export type SessionRead = { status: 'active'; session: SessionInfo } | { status: 'expired' } | { status: 'none' };
 
 export interface SessionInfo {
   accountId: string;
@@ -64,11 +70,8 @@ export interface SignInDeps {
   hasher?: Hasher;
   /** Key for code hashes; defaults to AUTH_SECRET, read when first needed. */
   secret?: string;
-  sessionTtlMs?: number;
 }
 
-/** Sessions last 60 minutes from sign-in (absolute, not sliding); the Committee portal needs a sign-in within 30 minutes. */
-export const SESSION_TTL_MS = 60 * 60 * 1000;
 export const MIN_SIGN_IN_DURATION_MS = 300;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -108,7 +111,6 @@ export function createSignIn(deps: SignInDeps) {
   const clock = deps.now ?? (() => new Date());
   const minDurationMs = deps.minDurationMs ?? MIN_SIGN_IN_DURATION_MS;
   const hasher = deps.hasher ?? scryptHasher;
-  const sessionTtlMs = deps.sessionTtlMs ?? SESSION_TTL_MS;
 
   let dummy: Promise<string> | undefined;
   const dummyHash = () => (dummy ??= hasher.hash(randomBytes(16).toString('hex')));
@@ -207,7 +209,7 @@ export function createSignIn(deps: SignInDeps) {
     return { status: 'second_step', challengeId: outcome.challengeId };
   }
 
-  async function finishSignIn(input: { challengeId: string; code: string; requestId?: string }): Promise<FinishSignInResult> {
+  async function finishSignIn(input: { challengeId: string; code: string; remember?: boolean; requestId?: string }): Promise<FinishSignInResult> {
     const now = clock();
     const { requestId } = input;
     const challengeId = String(input.challengeId ?? '');
@@ -281,7 +283,8 @@ export function createSignIn(deps: SignInDeps) {
 
       // The account may have been disabled or lost its roles since the password step.
       const [acc] = await tx.select({ status: account.status }).from(account).where(eq(account.id, accountId));
-      const portal = defaultPortal(await rolesOf(tx, accountId));
+      const roles = await rolesOf(tx, accountId);
+      const portal = defaultPortal(roles);
       if (acc?.status !== 'active' || !portal) {
         await audit('auth.sign_in.failed', { reason: 'bad_credentials' });
         return { status: 'failed' } as const;
@@ -289,33 +292,58 @@ export function createSignIn(deps: SignInDeps) {
 
       await recordAttempt(tx, accountId, 'second_step', true, now);
       const token = randomBytes(32).toString('base64url');
-      const expiresAt = new Date(now.getTime() + sessionTtlMs);
-      await tx.insert(authSession).values({ accountId, tokenHash: sha256(token), createdAt: now, expiresAt });
-      await audit('auth.sign_in.succeeded', { method: 'password_second_step' });
+      // "Keep me signed in" is kept only when it can apply (never for a committee-granting account).
+      const remember = rememberApplies(input.remember === true, roles);
+      const expiresAt = new Date(now.getTime() + sessionLimits(remember, roles).absoluteMs);
+      await tx.insert(authSession).values({ accountId, tokenHash: sha256(token), createdAt: now, expiresAt, lastSeenAt: now, remember });
+      await audit('auth.sign_in.succeeded', { method: 'password_second_step', remember });
       return { status: 'ok', portal, session: { token, expiresAt } } as const;
     });
   }
 
-  /** The live session for a cookie token, or null if unknown, expired, revoked or the account is not active. */
-  async function readSession(token: string): Promise<SessionInfo | null> {
-    if (typeof token !== 'string' || token.length === 0 || token.length > 128) return null;
+  /**
+   * What a cookie token is worth now. Active sessions slide `last_seen_at` forward (guarded UPDATE, at most once a
+   * minute). `expired` means the session was real but idle too long; the hard 12 hour / 30 day cap, unknown tokens,
+   * revoked sessions and inactive accounts are all `none`.
+   */
+  async function inspectSession(token: string): Promise<SessionRead> {
+    if (typeof token !== 'string' || token.length === 0 || token.length > 128) return { status: 'none' };
     const now = clock();
     return withTransaction(async (tx) => {
       const [row] = await tx
-        .select({ accountId: authSession.accountId, email: account.email, createdAt: authSession.createdAt, expiresAt: authSession.expiresAt })
+        .select({
+          id: authSession.id,
+          accountId: authSession.accountId,
+          email: account.email,
+          createdAt: authSession.createdAt,
+          expiresAt: authSession.expiresAt,
+          lastSeenAt: authSession.lastSeenAt,
+          remember: authSession.remember,
+        })
         .from(authSession)
         .innerJoin(account, eq(account.id, authSession.accountId))
-        .where(
-          and(
-            eq(authSession.tokenHash, sha256(token)),
-            isNull(authSession.revokedAt),
-            gt(authSession.expiresAt, now),
-            eq(account.status, 'active'),
-          ),
-        );
-      if (!row) return null;
-      return { accountId: row.accountId, email: row.email, roles: await rolesOf(tx, row.accountId), createdAt: row.createdAt, expiresAt: row.expiresAt };
+        .where(and(eq(authSession.tokenHash, sha256(token)), isNull(authSession.revokedAt), eq(account.status, 'active')));
+      if (!row) return { status: 'none' } as const;
+      const roles = await rolesOf(tx, row.accountId);
+      const verdict = sessionVerdict({ createdAt: row.createdAt, lastSeenAt: row.lastSeenAt, remember: row.remember, roles }, now);
+      if (verdict === 'idle') return { status: 'expired' } as const;
+      if (verdict === 'absolute' || row.expiresAt.getTime() <= now.getTime()) return { status: 'none' } as const;
+      // Guarded UPDATE: only the first read in each minute writes.
+      await tx
+        .update(authSession)
+        .set({ lastSeenAt: now })
+        .where(and(eq(authSession.id, row.id), lt(authSession.lastSeenAt, new Date(now.getTime() - LAST_SEEN_SLIDE_MS))));
+      return {
+        status: 'active',
+        session: { accountId: row.accountId, email: row.email, roles, createdAt: row.createdAt, expiresAt: row.expiresAt },
+      } as const;
     });
+  }
+
+  /** The live session for a cookie token, or null (unknown, expired, revoked, or the account is not active). */
+  async function readSession(token: string): Promise<SessionInfo | null> {
+    const read = await inspectSession(token);
+    return read.status === 'active' ? read.session : null;
   }
 
   async function revokeSession(token: string): Promise<void> {
@@ -334,7 +362,7 @@ export function createSignIn(deps: SignInDeps) {
     });
   }
 
-  return { startSignIn, finishSignIn, readSession, revokeSession };
+  return { startSignIn, finishSignIn, readSession, inspectSession, revokeSession };
 }
 
 /** App-wide instance over the default database. The console sender works only in development; the e2e file sender only with E2E_CODE_FILE outside production. */
@@ -343,4 +371,5 @@ const defaultSignIn = createSignIn({ withTransaction: defaultWithTransaction, se
 export const startSignIn = defaultSignIn.startSignIn;
 export const finishSignIn = defaultSignIn.finishSignIn;
 export const readSession = defaultSignIn.readSession;
+export const inspectSession = defaultSignIn.inspectSession;
 export const revokeSession = defaultSignIn.revokeSession;

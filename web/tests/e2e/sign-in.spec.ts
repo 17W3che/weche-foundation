@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { enterCode, latestCode, passwordStep, PASSWORD, signInAs, wrongCode } from './helpers/auth';
-import { resetAuthState } from './helpers/db';
+import { makeSessionsIdle, resetAuthState } from './helpers/db';
 
 /** Fails a test if the browser logged an error. Refusals from the auth API (401/423) are expected in the wrong-input tests. */
 const test = base.extend<{ consoleErrors: string[] }>({
@@ -130,6 +130,109 @@ test.describe('signing in', () => {
   });
 });
 
+test.describe('sign-in states', () => {
+  test('empty fields show a message under each field and nothing is sent', async ({ page }) => {
+    let sent = false;
+    page.on('request', (r) => {
+      if (r.url().includes('/api/auth/')) sent = true;
+    });
+    await page.goto('/sign-in');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByText('Enter your email address')).toBeVisible();
+    await expect(page.getByText('Enter your password')).toBeVisible();
+    await expect(page.getByLabel('Email address')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('Email address')).toBeFocused();
+    await expectNoAxeViolations(page);
+    await page.getByLabel('Email address').fill('member@example.test');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByLabel('Password')).toBeFocused();
+    expect(sent).toBe(false);
+  });
+
+  test('while checking, the button is disabled and the wait message shows', async ({ page }) => {
+    await page.route('**/api/auth/sign-in', async (route) => {
+      await new Promise((r) => setTimeout(r, 800));
+      await route.continue();
+    });
+    await page.goto('/sign-in');
+    await page.getByLabel('Email address').fill('member@example.test');
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByText('Checking your details. This can take a few seconds.')).toBeVisible();
+    const button = page.getByRole('button', { name: 'Signing in…' });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAttribute('aria-busy', 'true');
+    await expectNoAxeViolations(page);
+    await expect(page).toHaveURL(/\/sign-in\/code$/);
+  });
+
+  test('the sign-in screen has the welcome line, the new-here note and an unticked "Keep me signed in"', async ({ page }) => {
+    await page.goto('/sign-in');
+    await expect(page.getByText('Welcome back. Use the email you registered with.')).toBeVisible();
+    await expect(page.getByText('You need an invitation from a family member or the committee to join.')).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Keep me signed in' })).not.toBeChecked();
+    await expect(page.getByText('On a shared computer? Leave “Keep me signed in” unticked.')).toBeVisible();
+  });
+});
+
+test.describe('idle timeout and keep me signed in', () => {
+  test('after 61 idle minutes the next page sends the person to sign in with "You were signed out"', async ({ page }) => {
+    await signInAs(page, 'member@example.test');
+    await makeSessionsIdle(61);
+    await page.goto('/home');
+    await expect(page).toHaveURL(/\/sign-in\?expired=1$/);
+    await expect(page.getByText('You were signed out')).toBeVisible();
+    await expect(page.getByText('For your safety we sign you out after 60 minutes without activity. Sign in again to carry on where you left off.')).toBeVisible();
+    await expectNoAxeViolations(page);
+  });
+
+  test('59 idle minutes is still signed in, and the visit starts the hour again', async ({ page }) => {
+    await signInAs(page, 'member@example.test');
+    await makeSessionsIdle(59);
+    await page.goto('/home');
+    await expect(page).toHaveURL(/\/home$/);
+  });
+
+  test('a made-up ?expired=1 shows nothing when nobody was signed out', async ({ page }) => {
+    await page.goto('/sign-in?expired=1');
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByText('You were signed out')).toHaveCount(0);
+  });
+
+  test('keep me signed in gives a family-only account a long cookie, and a session cookie of 12 hours otherwise', async ({ page }) => {
+    await page.goto('/sign-in');
+    await page.getByLabel('Email address').fill('member@example.test');
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('checkbox', { name: 'Keep me signed in' }).check();
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/sign-in\/code$/);
+    await enterCode(page, await latestCode('member@example.test'));
+    await expect(page).toHaveURL(/\/home$/);
+    const cookie = (await page.context().cookies()).find((c) => c.name === 'weche_session')!;
+    const days = (cookie.expires - Date.now() / 1000) / 86400;
+    expect(days).toBeGreaterThan(29);
+    // 7 days idle: still signed in after 6 days away
+    await makeSessionsIdle(6 * 24 * 60);
+    await page.goto('/home');
+    await expect(page).toHaveURL(/\/home$/);
+  });
+
+  test('a committee account that ticks the box still ends after 60 idle minutes', async ({ page }) => {
+    await page.goto('/sign-in');
+    await page.getByLabel('Email address').fill('committee@example.test');
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('checkbox', { name: 'Keep me signed in' }).check();
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await enterCode(page, await latestCode('committee@example.test'));
+    await expect(page).toHaveURL(/\/home$/);
+    const cookie = (await page.context().cookies()).find((c) => c.name === 'weche_session')!;
+    expect((cookie.expires - Date.now() / 1000) / 3600).toBeLessThanOrEqual(12.01);
+    await makeSessionsIdle(61);
+    await page.goto('/home');
+    await expect(page).toHaveURL(/\/sign-in\?expired=1$/);
+  });
+});
+
 test.describe('wrong codes and the lock', () => {
   test('five wrong codes lock sign-in with a time, and a correct code during the lock is still refused', async ({ page }) => {
     const challenge = page.waitForResponse((r) => r.url().endsWith('/api/auth/sign-in') && r.ok());
@@ -144,7 +247,9 @@ test.describe('wrong codes and the lock', () => {
     }
     // The fifth wrong code is the one that locks: the person is told straight away, with the time.
     await enterCode(page, bad);
-    await expect(alertOf(page)).toContainText(/Too many tries\. For your safety, sign-in is paused\. You can try again at \d\d:\d\d\./);
+    await expect(page.getByRole('heading', { name: 'Please wait a little' })).toBeVisible();
+    await expect(alertOf(page)).toContainText(/For your safety, we paused sign-in on this account\.\s*You can try again at \d\d:\d\d\./);
+    await expect(page.getByRole('link', { name: 'Reset your password' })).toHaveAttribute('href', '/reset');
     // The locked challenge is forgotten, so trying again just starts over.
     expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 
@@ -154,7 +259,7 @@ test.describe('wrong codes and the lock', () => {
     expect(((await refused.json()) as { message: string }).message).toMatch(/try again in \d+ minutes?/);
     expect(await page.context().cookies()).toEqual([]);
 
-    await enterCode(page, real);
+    await page.getByRole('link', { name: 'Back to sign in' }).click();
     await expect(page).toHaveURL(/\/sign-in$/);
 
     // The password step is refused too while locked.
@@ -162,6 +267,7 @@ test.describe('wrong codes and the lock', () => {
     await page.getByLabel('Email address').fill('member@example.test');
     await page.getByLabel('Password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Please wait a little' })).toBeVisible();
     await expect(alertOf(page)).toContainText(/You can try again at \d\d:\d\d\./);
     await page.goto('/home');
     await expect(page).toHaveURL(/\/sign-in$/);
@@ -178,7 +284,10 @@ test.describe('keyboard and sign out', () => {
     await expect(page.getByLabel('Password')).toBeFocused();
     await page.keyboard.type(PASSWORD);
     await page.keyboard.press('Tab');
+    await expect(page.getByRole('checkbox', { name: 'Keep me signed in' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter'); // Enter in the password field submits
     await expect(page).toHaveURL(/\/sign-in\/code$/);

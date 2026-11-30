@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { account } from './identity';
 
 /**
@@ -28,7 +28,7 @@ export const secondStepChallenge = pgTable(
 );
 
 /**
- * A signed-in session. The cookie carries a random token; only its SHA-256
+ * A signed-in session. `expires_at` is the absolute cap (see sessionAge.ts). The cookie carries a random token; only its SHA-256
  * hash is stored, so a database leak does not yield usable sessions.
  */
 export const authSession = pgTable(
@@ -42,6 +42,10 @@ export const authSession = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    /** Slides forward (at most once a minute) while the session is used; the idle limit counts from here. */
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    /** "Keep me signed in" as ticked at sign-in; it only takes effect for accounts without a committee-granting role. */
+    remember: boolean('remember').notNull().default(false),
   },
   (t) => [index('auth_session_account_id_idx').on(t.accountId)],
 );

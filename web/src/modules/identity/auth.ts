@@ -6,7 +6,7 @@ import type { FinishSignInResult, StartSignInResult } from './signIn';
  * HTTP layer for sign-in (mounted at /api/auth/[...all]):
  *
  *   POST /api/auth/sign-in      { email, password }      -> second step, failed or locked
- *   POST /api/auth/second-step  { challengeId, code }    -> sets the session cookie on ok
+ *   POST /api/auth/second-step  { challengeId, code, remember? } -> sets the session cookie on ok
  *   POST /api/auth/sign-out                              -> revokes the cookie's session
  *
  * Bodies are validated (JSON object, string fields, length caps) before any
@@ -23,7 +23,7 @@ export const SESSION_COOKIE = 'weche_session';
 
 export interface AuthApi {
   startSignIn(input: { email: string; password: string; requestId?: string }): Promise<StartSignInResult>;
-  finishSignIn(input: { challengeId: string; code: string; requestId?: string }): Promise<FinishSignInResult>;
+  finishSignIn(input: { challengeId: string; code: string; remember?: boolean; requestId?: string }): Promise<FinishSignInResult>;
   revokeSession(token: string): Promise<void>;
 }
 
@@ -71,6 +71,14 @@ export async function readJsonObject(request: Request): Promise<Record<string, u
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new BadRequest();
   return value as Record<string, unknown>;
+}
+
+/** An optional true/false field; anything else is a bad request. Missing means false. */
+export function optionalBoolean(body: Record<string, unknown>, key: string): boolean {
+  const value = body[key];
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') throw new BadRequest();
+  return value;
 }
 
 export function stringField(body: Record<string, unknown>, key: string, max: number): string {
@@ -152,15 +160,17 @@ export function createAuthHandler(api: AuthApi) {
   async function secondStep(request: Request): Promise<Response> {
     let challengeId: string;
     let code: string;
+    let remember: boolean;
     try {
       const body = await readJsonObject(request);
       challengeId = stringField(body, 'challengeId', MAX_CHALLENGE_ID);
       code = stringField(body, 'code', MAX_CODE).replace(/[\s-]/g, '');
+      remember = optionalBoolean(body, 'remember');
     } catch (error) {
       if (error instanceof BadRequest) return json(400, { status: 'invalid', message: MESSAGES.badCodeInput });
       throw error;
     }
-    const result = await api.finishSignIn({ challengeId, code, requestId: requestIdOf(request) });
+    const result = await api.finishSignIn({ challengeId, code, remember, requestId: requestIdOf(request) });
     switch (result.status) {
       case 'ok': {
         const maxAge = Math.max(0, Math.floor((result.session.expiresAt.getTime() - Date.now()) / 1000));

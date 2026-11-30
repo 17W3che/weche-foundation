@@ -12,7 +12,14 @@ vi.mock('next/navigation', () => ({
 }));
 
 const session = vi.fn();
-vi.mock('@/modules/identity/currentSession', () => ({ currentSession: () => session() }));
+// `session` resolves to a session, null (signed out) or 'expired' (signed out after sitting idle).
+vi.mock('@/modules/identity/currentSession', () => ({
+  currentSessionRead: async () => {
+    const value = await session();
+    if (value === 'expired') return { status: 'expired' };
+    return value ? { status: 'active', session: value } : { status: 'none' };
+  },
+}));
 const membership = vi.fn();
 vi.mock('@/modules/identity/membership', () => ({ membershipFor: (...a: unknown[]) => membership(...a) }));
 vi.mock('@/modules/people/lookup', () => ({
@@ -43,6 +50,12 @@ describe('requireViewer', () => {
   it('sends signed-out people to /sign-in', async () => {
     session.mockResolvedValue(null);
     expect(await redirectOf(() => requireViewer('family'))).toBe('/sign-in');
+  });
+
+  it('sends a person whose session sat idle to /sign-in?expired=1', async () => {
+    session.mockResolvedValue('expired');
+    expect(await redirectOf(() => requireViewer('family'))).toBe('/sign-in?expired=1');
+    expect(await redirectOf(() => requireViewer('committee'))).toBe('/sign-in?expired=1');
   });
 
   it('sends people without the portal to /403', async () => {

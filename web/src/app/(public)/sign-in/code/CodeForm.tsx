@@ -5,10 +5,12 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, Card, Input } from '@/ui';
 import { challenge, postAuth } from '../../_lib/api';
+import { LockedNotice } from '../../_lib/LockedNotice';
 
 export function CodeForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [locked, setLocked] = useState<{ until: Date | null } | null>(null);
   const router = useRouter();
   const alertRef = useRef<HTMLDivElement>(null);
 
@@ -36,7 +38,7 @@ export function CodeForm() {
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError(null);
-    const result = await postAuth('/api/auth/second-step', { challengeId, code: String(form.get('code') ?? '') });
+    const result = await postAuth('/api/auth/second-step', { challengeId, code: String(form.get('code') ?? ''), remember: challenge.remember() });
     if (result.kind === 'ok') {
       challenge.clear();
       router.replace('/');
@@ -45,8 +47,25 @@ export function CodeForm() {
     }
     // A locked or expired challenge cannot be finished: forget it, so the person starts again.
     if (result.httpStatus === 423 || result.reason === 'expired') challenge.clear();
-    setError(result.message);
     setBusy(false);
+    if (result.httpStatus === 423) {
+      setLocked({ until: result.lockedUntil });
+      return;
+    }
+    setError(result.message);
+  }
+
+  if (locked) {
+    return (
+      <LockedNotice
+        until={locked.until}
+        back={
+          <Link href="/sign-in" className="inline-flex min-h-11 items-center text-label text-brand-text underline">
+            Back to sign in
+          </Link>
+        }
+      />
+    );
   }
 
   return (

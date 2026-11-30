@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SEED_ACCOUNTS, SEED_PASSWORD, seedDevAccounts, upsertAccount } from '@/db/seed';
 import { createMemoryCodeSender } from '@/modules/identity/codeSender';
 import { scryptHasher, type Hasher } from '@/modules/identity/password';
-import { createSignIn, SESSION_TTL_MS } from '@/modules/identity/signIn';
+import { ABSOLUTE_LIMIT_MS, REMEMBER_ABSOLUTE_LIMIT_MS } from '@/modules/identity/sessionAge';
+import { createSignIn } from '@/modules/identity/signIn';
 import { createTestDb } from './setup';
 
 let t: Awaited<ReturnType<typeof createTestDb>>;
@@ -324,7 +325,7 @@ describe('sessions', () => {
     if (res.status !== 'ok') throw new Error('expected ok');
     const { token, expiresAt } = res.session;
     expect(Buffer.from(token, 'base64url').length).toBeGreaterThanOrEqual(32);
-    expect(expiresAt.getTime()).toBe(clock.getTime() + SESSION_TTL_MS);
+    expect(expiresAt.getTime()).toBe(clock.getTime() + ABSOLUTE_LIMIT_MS);
 
     const [row] = await t.client.unsafe(`SELECT row_to_json(s)::text AS j FROM auth_session s WHERE account_id = $1`, [id]);
     expect(row.j as string).not.toContain(token);
@@ -332,20 +333,117 @@ describe('sessions', () => {
     expect(await auth.readSession(token)).toEqual({ accountId: id, email, roles: ['committee', 'member'], createdAt: clock, expiresAt });
     expect(await auth.readSession('nonsense')).toBeNull();
 
-    advance(SESSION_TTL_MS);
+    advance(61 * MIN);
     expect(await auth.readSession(token)).toBeNull();
   });
 
-  it('lasts 60 minutes: valid at 59, expired at 61', async () => {
-    expect(SESSION_TTL_MS).toBe(60 * MIN);
+  it('ends after 60 idle minutes: valid at 59, expired at 61', async () => {
     const { email } = await newAccount();
     const { challengeId, code } = await passwordStep(email);
     const res = await auth.finishSignIn({ challengeId, code });
     if (res.status !== 'ok') throw new Error('expected ok');
     advance(59 * MIN);
-    expect(await auth.readSession(res.session.token)).not.toBeNull();
-    advance(2 * MIN);
+    expect(await auth.readSession(res.session.token)).not.toBeNull(); // that read counts as activity
+    advance(61 * MIN);
     expect(await auth.readSession(res.session.token)).toBeNull();
+  });
+
+  async function signedIn(opts: { roles?: ('member' | 'committee')[]; remember?: boolean } = {}) {
+    const { id, email } = await newAccount(opts.roles ? { roles: opts.roles } : {});
+    const { challengeId, code } = await passwordStep(email);
+    const res = await auth.finishSignIn({ challengeId, code, remember: opts.remember });
+    if (res.status !== 'ok') throw new Error('expected ok');
+    return { id, token: res.session.token, expiresAt: res.session.expiresAt };
+  }
+  const seenAt = async (id: string) => {
+    const [row] = await t.client.unsafe(`SELECT last_seen_at FROM auth_session WHERE account_id = $1 ORDER BY created_at DESC LIMIT 1`, [id]);
+    return new Date(row.last_seen_at as Date);
+  };
+
+  it('slides: activity every 50 minutes keeps a session alive past two hours', async () => {
+    const { token } = await signedIn();
+    for (let i = 0; i < 3; i++) {
+      advance(50 * MIN);
+      expect(await auth.readSession(token)).not.toBeNull();
+    }
+    advance(61 * MIN);
+    expect(await auth.readSession(token)).toBeNull();
+  });
+
+  it('writes last_seen_at at most once a minute', async () => {
+    const { id, token } = await signedIn();
+    const start = clock;
+    advance(30 * 1000);
+    await auth.readSession(token);
+    expect(await seenAt(id)).toEqual(start); // under a minute: no write
+    advance(31 * 1000);
+    await auth.readSession(token);
+    expect(await seenAt(id)).toEqual(clock); // a minute or more: moved forward
+    const moved = clock;
+    advance(59 * 1000);
+    await auth.readSession(token);
+    expect(await seenAt(id)).toEqual(moved);
+  });
+
+  it('ends 12 hours after sign-in however busy the person is', async () => {
+    const { token } = await signedIn();
+    for (let i = 0; i < 12; i++) {
+      advance(59 * MIN);
+      await auth.readSession(token);
+    }
+    // 11h48m in: still alive
+    expect(await auth.readSession(token)).not.toBeNull();
+    advance(15 * MIN); // 12h03m
+    expect(await auth.readSession(token)).toBeNull();
+    expect(await auth.inspectSession(token)).toEqual({ status: 'none' }); // the hard cap is not reported as idle expiry
+  });
+
+  it('reports idle expiry as expired, and unknown or revoked tokens as none', async () => {
+    const { token } = await signedIn();
+    expect((await auth.inspectSession(token)).status).toBe('active');
+    advance(61 * MIN);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'expired' });
+    expect(await auth.inspectSession('nonsense')).toEqual({ status: 'none' });
+    const other = await signedIn();
+    await auth.revokeSession(other.token);
+    expect(await auth.inspectSession(other.token)).toEqual({ status: 'none' });
+  });
+
+  it('remember me: a family-only account stays signed in for 7 days idle and gets a 30 day cap', async () => {
+    const { id, token, expiresAt } = await signedIn({ remember: true });
+    expect(expiresAt.getTime()).toBe(clock.getTime() + REMEMBER_ABSOLUTE_LIMIT_MS);
+    const [row] = await t.client.unsafe(`SELECT remember FROM auth_session WHERE account_id = $1`, [id]);
+    expect(row.remember).toBe(true);
+    advance(6 * 24 * 60 * MIN);
+    expect(await auth.readSession(token)).not.toBeNull();
+    advance(7 * 24 * 60 * MIN + MIN);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'expired' });
+  });
+
+  it('remember me is ignored for a committee account: 60 idle minutes and a 12 hour cap', async () => {
+    const { id, token, expiresAt } = await signedIn({ roles: ['member', 'committee'], remember: true });
+    expect(expiresAt.getTime()).toBe(clock.getTime() + ABSOLUTE_LIMIT_MS);
+    const [row] = await t.client.unsafe(`SELECT remember FROM auth_session WHERE account_id = $1`, [id]);
+    expect(row.remember).toBe(false); // not stored when it cannot apply
+    advance(59 * MIN);
+    expect(await auth.readSession(token)).not.toBeNull();
+    advance(61 * MIN);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'expired' });
+  });
+
+  it('a session ticked "remember" loses it when the account later gains a committee role', async () => {
+    const { id, token } = await signedIn({ remember: true });
+    await t.client.unsafe(`INSERT INTO role_grant (account_id, role) VALUES ($1, 'committee')`, [id]);
+    advance(2 * 60 * MIN);
+    expect(await auth.inspectSession(token)).toEqual({ status: 'expired' });
+  });
+
+  it('keeps the Committee 30-minute rule data: createdAt stays the sign-in time', async () => {
+    const { token } = await signedIn({ roles: ['committee'] });
+    const signInAt = clock;
+    advance(45 * MIN);
+    const read = await auth.readSession(token);
+    expect(read?.createdAt).toEqual(signInAt);
   });
 
   it('revoked sessions are not readable', async () => {

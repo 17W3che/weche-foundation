@@ -5,6 +5,8 @@ import { createAuthHandler, SESSION_COOKIE } from '@/modules/identity/auth';
 const until = new Date(Date.now() + 14 * 60 * 1000 + 5_000);
 const session = { token: 'tok_abcdefghijklmnopqrstuvwxyz0123456789ABCD', expiresAt: new Date(Date.now() + 3_600_000) };
 
+const longSession = { token: session.token, expiresAt: new Date(Date.now() + 30 * 24 * 3_600_000) };
+
 function setup() {
   const api = {
     startSignIn: vi.fn(async (input: { email: string; password: string; requestId?: string }) => {
@@ -13,6 +15,7 @@ function setup() {
       return { status: 'failed' as const };
     }),
     finishSignIn: vi.fn(async (input: { challengeId: string; code: string; requestId?: string }) => {
+      if (input.code === '654321') return { status: 'ok' as const, portal: 'family' as const, session: longSession };
       if (input.code === '123456') return { status: 'ok' as const, portal: 'family' as const, session };
       if (input.code === '999999') return { status: 'expired' as const };
       return { status: 'failed' as const };
@@ -118,6 +121,29 @@ describe('POST /api/auth/second-step', () => {
     expect((await wrong.json()).status).toBe('failed');
     const expired = await handle(post('second-step', { challengeId: 'c-1', code: '999999' }), ['second-step']);
     expect(await expired.json()).toMatchObject({ status: 'expired', message: expect.stringMatching(/sign in again/i) });
+  });
+
+  it('passes "Keep me signed in" to sign-in, false when it is missing', async () => {
+    const { api, handle } = setup();
+    await handle(post('second-step', { challengeId: 'c-1', code: '123456', remember: true }), ['second-step']);
+    expect(api.finishSignIn).toHaveBeenLastCalledWith(expect.objectContaining({ remember: true }));
+    await handle(post('second-step', { challengeId: 'c-1', code: '123456' }), ['second-step']);
+    expect(api.finishSignIn).toHaveBeenLastCalledWith(expect.objectContaining({ remember: false }));
+  });
+
+  it('rejects a remember value that is not true or false', async () => {
+    const { api, handle } = setup();
+    const res = await handle(post('second-step', { challengeId: 'c-1', code: '123456', remember: 'yes' }), ['second-step']);
+    expect(res.status).toBe(400);
+    expect(api.finishSignIn).not.toHaveBeenCalled();
+  });
+
+  it('the cookie lives as long as the session: about an hour here, 30 days when remembered', async () => {
+    const { handle } = setup();
+    const short = await handle(post('second-step', { challengeId: 'c-1', code: '123456' }), ['second-step']);
+    expect(Number(/Max-Age=(\d+)/.exec(short.headers.get('set-cookie')!)![1])).toBeLessThanOrEqual(3600);
+    const long = await handle(post('second-step', { challengeId: 'c-1', code: '654321', remember: true }), ['second-step']);
+    expect(Number(/Max-Age=(\d+)/.exec(long.headers.get('set-cookie')!)![1])).toBeGreaterThan(29 * 24 * 3600);
   });
 
   it('rejects bad shapes', async () => {

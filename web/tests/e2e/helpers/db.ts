@@ -44,3 +44,13 @@ export async function withE2eSql<T>(fn: (sql: postgres.Sql) => Promise<T>): Prom
     await sql.end();
   }
 }
+
+/** Pretends every session was last used `minutes` minutes ago (idle expiry without waiting an hour). */
+export async function makeSessionsIdle(minutes: number): Promise<void> {
+  const sql = postgres(databaseUrl(), { max: 1, onnotice: () => {} });
+  try {
+    await sql`UPDATE auth_session SET last_seen_at = now() - make_interval(mins => ${minutes})`;
+  } finally {
+    await sql.end();
+  }
+}
