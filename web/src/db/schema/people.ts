@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, date, index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { account } from './identity';
 
 /** The 15 founding families, in display order. Seeded by migration 0005. */
@@ -47,11 +47,14 @@ export const person = pgTable(
     accountId: uuid('account_id').references(() => account.id),
     /** A dependant (no account) is managed by a guardian until 18. */
     managedByPersonId: uuid('managed_by_person_id').references((): import('drizzle-orm/pg-core').AnyPgColumn => person.id),
+    /** The id this person had in the CSV they were imported from; makes re-imports idempotent. */
+    importRef: text('import_ref'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     unique('person_account_id_unique').on(t.accountId),
     index('person_family_id_idx').on(t.familyId),
+    uniqueIndex('person_family_import_ref_unique').on(t.familyId, t.importRef).where(sql`${t.importRef} is not null`),
     index('person_household_id_idx').on(t.householdId),
     index('person_managed_by_person_id_idx').on(t.managedByPersonId),
   ],

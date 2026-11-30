@@ -1,0 +1,2 @@
+ALTER TABLE "person" ADD COLUMN "import_ref" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "person_family_import_ref_unique" ON "person" USING btree ("family_id","import_ref") WHERE "person"."import_ref" is not null;

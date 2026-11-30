@@ -15,7 +15,8 @@
     "test:e2e": "playwright test",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "account:create": "tsx scripts/create-account.ts"
+    "account:create": "tsx scripts/create-account.ts",
+    "people:import": "tsx scripts/import-people.ts"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",

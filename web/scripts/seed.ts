@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { createDb } from '../src/db/client';
-import { SEED_ACCOUNTS, seedDevAccounts } from '../src/db/seed';
+import { SEED_ACCOUNTS, seedDevAccounts, seedDevPeople } from '../src/db/seed';
 
-// Development only: creates the three local test accounts (see src/db/seed.ts
+// Development only: creates the three local test accounts and some fake people (see src/db/seed.ts
 // for the dev-only password). Refuses to run with NODE_ENV=production.
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -21,6 +21,8 @@ const { db, close } = createDb(url, { max: 1 });
 try {
   await seedDevAccounts(db);
   console.log(`Seeded ${SEED_ACCOUNTS.length} development accounts`);
+  const { people } = await seedDevPeople(db);
+  console.log(`Seeded ${people} development people`);
 } finally {
   await close();
 }
