@@ -36,6 +36,13 @@
       "when": 1795972166222,
       "tag": "0004_schema_constraints",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796034919181,
+      "tag": "0005_people",
+      "breakpoints": true
     }
   ]
 }

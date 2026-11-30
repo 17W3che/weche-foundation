@@ -329,7 +329,7 @@ describe('sessions', () => {
     const [row] = await t.client.unsafe(`SELECT row_to_json(s)::text AS j FROM auth_session s WHERE account_id = $1`, [id]);
     expect(row.j as string).not.toContain(token);
 
-    expect(await auth.readSession(token)).toEqual({ accountId: id, roles: ['committee', 'member'], createdAt: clock, expiresAt });
+    expect(await auth.readSession(token)).toEqual({ accountId: id, email, roles: ['committee', 'member'], createdAt: clock, expiresAt });
     expect(await auth.readSession('nonsense')).toBeNull();
 
     advance(SESSION_TTL_MS);

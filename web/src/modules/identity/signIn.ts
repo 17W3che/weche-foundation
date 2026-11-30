@@ -47,6 +47,7 @@ export type FinishSignInResult =
 
 export interface SessionInfo {
   accountId: string;
+  email: string;
   roles: Role[];
   /** When the person signed in; the Committee portal limits how old this may be (see sessionAge.ts). */
   createdAt: Date;
@@ -302,7 +303,7 @@ export function createSignIn(deps: SignInDeps) {
     const now = clock();
     return withTransaction(async (tx) => {
       const [row] = await tx
-        .select({ accountId: authSession.accountId, createdAt: authSession.createdAt, expiresAt: authSession.expiresAt })
+        .select({ accountId: authSession.accountId, email: account.email, createdAt: authSession.createdAt, expiresAt: authSession.expiresAt })
         .from(authSession)
         .innerJoin(account, eq(account.id, authSession.accountId))
         .where(
@@ -314,7 +315,7 @@ export function createSignIn(deps: SignInDeps) {
           ),
         );
       if (!row) return null;
-      return { accountId: row.accountId, roles: await rolesOf(tx, row.accountId), createdAt: row.createdAt, expiresAt: row.expiresAt };
+      return { accountId: row.accountId, email: row.email, roles: await rolesOf(tx, row.accountId), createdAt: row.createdAt, expiresAt: row.expiresAt };
     });
   }
 

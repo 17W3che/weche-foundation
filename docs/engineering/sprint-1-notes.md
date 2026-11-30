@@ -62,8 +62,8 @@ Next 16.4.6, React and React DOM 19.3.0, TypeScript 5.9.3, Tailwind CSS 4.3.3 (w
 
 ## 6. Follow-ups
 
-**MUST before sprint 2 data**
-- Add `requirePortal(portal)` in each page and data loader. Guards live only in layouts today, so a page or data call can be reached without them. Enforce access in the data layer too, before any committee data exists.
+**Closed in Sprint 2 (Task 1)**
+- Per-page guard: `requireViewer(portal)` (src/modules/identity/viewer.ts) now runs in `PortalGate` and in every portal page. It sends signed-out people to `/sign-in`, people without the portal to `/403` and people whose membership is not approved to `/join`. New pages and data loaders must call it too.
 
 **Security and auth**
 - Per-IP and per-email rate limiting (the row lock is held during scrypt, so this is the real fix).
