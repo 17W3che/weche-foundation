@@ -8,7 +8,7 @@ import { MAX_EMAIL, MAX_PASSWORD } from './limits';
 import { authSecret, issueChallenge, openSession, verifyChallenge, type SessionTicket } from './challenges';
 import { chooseCodeSender, type CodeSender } from './codeSender';
 import { lockStatus, recordAttempt } from './lockout';
-import { OPEN_REQUEST_STATES, requestFor } from './membership';
+import { confirmRequestAddress, OPEN_REQUEST_STATES, requestFor } from './membership';
 import { scryptHasher, type Hasher } from './password';
 import { landingFor, type Landing } from './portal';
 import { LAST_SEEN_SLIDE_MS, rememberApplies, sessionVerdict } from './sessionAge';
@@ -18,8 +18,11 @@ import { LAST_SEEN_SLIDE_MS, rememberApplies, sessionVerdict } from './sessionAg
  *
  * Security rules implemented here:
  *  - Who may sign in: an active account with at least one role, or a pending applicant (account status
- *    'pending') whose membership request is still open (draft, submitted or question) and whose email address
- *    was already confirmed with a code (onboarding step 2 done). An applicant lands on /join (`portal: 'join'`).
+ *    'pending') whose membership request is still open (draft, submitted or question). An applicant lands on /join
+ *    (`portal: 'join'`). For an applicant whose address was never confirmed (onboarding step 2 not done), the
+ *    sign-in code proves the mailbox exactly as step 2 would: finishing sign-in confirms the address in the same
+ *    transaction (invitation accepted if still pending, step 3). So a lost browser, or an address squatted with
+ *    someone else's password, is recovered through "Reset your password" and sign-in.
  *  - No account discovery: unknown email, wrong password, disabled account and
  *    an account that may not sign in all return `{ status: 'failed' }`, do the same
  *    password-hash work (a dummy hash for unknown emails), write the same audit
@@ -106,7 +109,7 @@ async function maySignIn(tx: Tx, acc: { id: string; status: string; passwordHash
   if (acc.status === 'active') return roles.length > 0;
   if (acc.status !== 'pending') return false;
   const request = await requestFor(tx, acc.id);
-  return request !== null && OPEN_REQUEST_STATES.includes(request.status) && request.currentStep >= 3;
+  return request !== null && OPEN_REQUEST_STATES.includes(request.status) && request.currentStep >= 2;
 }
 
 export function createSignIn(deps: SignInDeps) {
@@ -244,6 +247,25 @@ export function createSignIn(deps: SignInDeps) {
         return { status: 'failed' } as const;
       }
 
+      // An applicant who never finished the email step: this code just proved the mailbox, so the step is done now.
+      if (acc.status === 'pending') {
+        const request = await requestFor(tx, accountId);
+        if (request && request.status === 'draft' && request.currentStep === 2) {
+          if (!(await confirmRequestAddress(tx, { requestId: request.id, accountId, invitationId: request.invitationId }))) {
+            await audit('auth.sign_in.failed', { reason: 'bad_credentials' });
+            return { status: 'failed' } as const;
+          }
+          await writeAudit(tx, {
+            actorAccountId: accountId,
+            action: 'onboarding.email_confirmed',
+            subjectType: 'membership_request',
+            subjectId: request.id,
+            detail: { via: 'sign_in' },
+            requestId,
+          });
+        }
+      }
+
       // "Keep me signed in" is kept only when it can apply (never for a committee-granting account, never while applying).
       const remember = portal !== 'join' && rememberApplies(input.remember === true, roles);
       const session = await openSession(tx, { accountId, roles, remember, now });
@@ -305,7 +327,7 @@ export function createSignIn(deps: SignInDeps) {
     });
   }
 
-  /** The live session for a cookie token, or null (unknown, expired, revoked, or the account is not active). */
+  /** The live session for a cookie token, or null (unknown, expired, revoked, or the account is neither active nor pending). */
   async function readSession(token: string): Promise<SessionInfo | null> {
     const read = await inspectSession(token);
     return read.status === 'active' ? read.session : null;

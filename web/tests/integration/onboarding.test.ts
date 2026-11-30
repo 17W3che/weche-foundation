@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SEED_PASSWORD, upsertAccount } from '@/db/seed';
 import { createMemoryCodeSender } from '@/modules/identity/codeSender';
 import { membershipFor } from '@/modules/identity/membership';
+import { requestPasswordReset, resetPassword } from '@/modules/identity/passwordReset';
 import { createSignIn } from '@/modules/identity/signIn';
 import { createMemoryMailer } from '@/modules/mail/mailer';
 import {
@@ -258,9 +259,56 @@ describe('signing in while applying', () => {
   const signIn = () =>
     createSignIn({ withTransaction: (fn) => t.withTransaction(fn), sender: createMemoryCodeSender(), now: () => clock, minDurationMs: 0, secret: SECRET, hasher });
 
-  it('a pending account cannot sign in before its email is confirmed (same answer as a wrong password)', async () => {
+  /** Password, then the emailed sign-in code. */
+  async function signInFully(email: string, password: string) {
+    const sender = createMemoryCodeSender();
+    const auth = createSignIn({ withTransaction: (fn) => t.withTransaction(fn), sender, now: () => clock, minDurationMs: 0, secret: SECRET, hasher });
+    const first = await auth.startSignIn({ email, password });
+    if (first.status !== 'second_step') return { first, finished: null };
+    return { first, finished: await auth.finishSignIn({ challengeId: first.challengeId, code: sender.lastCodeFor(email) as string }) };
+  }
+
+  it('lost cookie: an applicant who never entered the step-2 code signs in with password and code, which confirms the address', async () => {
     const s = await started();
-    expect(await signIn().startSignIn({ email: s.inv.email, password: 'blue-river-stones-9' })).toEqual({ status: 'failed' });
+    const { finished } = await signInFully(s.inv.email, 'blue-river-stones-9');
+    expect(finished?.status).toBe('ok');
+    if (finished?.status !== 'ok') return;
+    expect(finished.portal).toBe('join');
+    const row = await requestRow(s.requestId);
+    expect(row.current_step).toBe(3);
+    expect((await q(`SELECT status, accepted_account_id FROM invitation WHERE id = $1`, [s.inv.id]))[0]).toEqual({ status: 'accepted', accepted_account_id: row.account_id });
+    expect(await q(`SELECT detail FROM audit_log WHERE action = 'onboarding.email_confirmed' AND actor_account_id = $1`, [row.account_id])).toEqual([{ detail: { via: 'sign_in' } }]);
+    // The step-2 page is gone: the email step is done.
+    expect(await emailStepView(t.db, s.requestId, opts())).toBeNull();
+  });
+
+  it('squatted address: the real owner resets the password, signs in with the code, and the request is confirmed for them', async () => {
+    // Someone holding the invitation link creates the account with their own password and never confirms.
+    const s = await started();
+    const mailer = createMemoryMailer();
+    await requestPasswordReset(t.db, mailer, { email: s.inv.email, appUrl: APP_URL }, { now: () => clock, minDurationMs: 0, hasher });
+    const token = /\/reset\/new\/([A-Za-z0-9_-]{43})/.exec(mailer.sent.at(-1)?.text ?? '')?.[1] as string;
+    expect(await resetPassword(t.db, { token, newPassword: 'owner-chose-this-1' }, { now: () => clock, hasher })).toEqual({ status: 'ok' });
+    expect((await signInFully(s.inv.email, 'blue-river-stones-9')).first).toEqual({ status: 'failed' });
+    const { finished } = await signInFully(s.inv.email, 'owner-chose-this-1');
+    expect(finished?.status).toBe('ok');
+    expect((await requestRow(s.requestId)).current_step).toBe(3);
+    expect((await q(`SELECT status FROM invitation WHERE id = $1`, [s.inv.id]))[0].status).toBe('accepted');
+  });
+
+  it('a step-2 sign-in is refused when the invitation was revoked meanwhile, and opens no session', async () => {
+    const s = await started();
+    await q(`UPDATE invitation SET status = 'revoked' WHERE id = $1`, [s.inv.id]);
+    const { finished } = await signInFully(s.inv.email, 'blue-river-stones-9');
+    expect(finished).toEqual({ status: 'failed' });
+    expect(await q(`SELECT id FROM auth_session WHERE account_id = (SELECT account_id FROM membership_request WHERE id = $1)`, [s.requestId])).toHaveLength(0);
+    expect((await requestRow(s.requestId)).current_step).toBe(2);
+  });
+
+  it('a wrong password for a step-2 applicant fails exactly like an unknown address', async () => {
+    const s = await started();
+    expect((await signInFully(s.inv.email, 'not-the-password-1')).first).toEqual({ status: 'failed' });
+    expect((await signInFully('nobody-here@example.test', 'not-the-password-1')).first).toEqual({ status: 'failed' });
   });
 
   it('after step 2 an applicant signs in with password and code and lands on join', async () => {
@@ -285,6 +333,38 @@ describe('signing in while applying', () => {
     await confirmEmail(t.db, { requestId: s.requestId, code: s.code }, opts());
     await q(`UPDATE membership_request SET status = 'rejected' WHERE id = $1`, [s.requestId]);
     expect(await signIn().startSignIn({ email: s.inv.email, password: 'blue-river-stones-9' })).toEqual({ status: 'failed' });
+  });
+
+  it('a resume code cannot finish a sign-in', async () => {
+    const s = await started();
+    await saveAndFinishLater(t.db, s.mailer, { requestId: s.requestId }, opts());
+    const link = new RegExp(`${APP_URL}/join/resume/([A-Za-z0-9_-]{43})`).exec(s.mailer.sent.at(-1)?.text ?? '')?.[1] as string;
+    advance(2 * MIN);
+    const sent = await startResume(t.db, s.mailer, { token: link }, opts());
+    if (sent.status !== 'sent' || !sent.challengeId) throw new Error('no resume code');
+    expect(await signIn().finishSignIn({ challengeId: sent.challengeId, code: codeIn(s.mailer, s.inv.email) })).toEqual({ status: 'failed' });
+  });
+
+  it('a sign-in code, or a code of another account, cannot finish a resume', async () => {
+    const s = await started();
+    await saveAndFinishLater(t.db, s.mailer, { requestId: s.requestId }, opts());
+    const link = new RegExp(`${APP_URL}/join/resume/([A-Za-z0-9_-]{43})`).exec(s.mailer.sent.at(-1)?.text ?? '')?.[1] as string;
+    advance(2 * MIN);
+    // A sign_in challenge of the same account.
+    const sender = createMemoryCodeSender();
+    const auth = createSignIn({ withTransaction: (fn) => t.withTransaction(fn), sender, now: () => clock, minDurationMs: 0, secret: SECRET, hasher });
+    const first = await auth.startSignIn({ email: s.inv.email, password: 'blue-river-stones-9' });
+    if (first.status !== 'second_step') throw new Error('no sign-in code');
+    expect(await finishResume(t.db, { token: link, challengeId: first.challengeId, code: sender.lastCodeFor(s.inv.email) as string }, opts())).toEqual({ status: 'failed' });
+    // A resume challenge of another account.
+    const other = await started();
+    await saveAndFinishLater(t.db, other.mailer, { requestId: other.requestId }, opts());
+    const otherLink = new RegExp(`${APP_URL}/join/resume/([A-Za-z0-9_-]{43})`).exec(other.mailer.sent.at(-1)?.text ?? '')?.[1] as string;
+    advance(2 * MIN);
+    const otherSent = await startResume(t.db, other.mailer, { token: otherLink }, opts());
+    if (otherSent.status !== 'sent' || !otherSent.challengeId) throw new Error('no resume code');
+    expect(await finishResume(t.db, { token: link, challengeId: otherSent.challengeId, code: codeIn(other.mailer, other.inv.email) }, opts())).toEqual({ status: 'failed' });
+    expect(await lookupResume(t.db, link, opts())).toEqual({ state: 'valid' }); // still unused
   });
 
   it('an onboarding code cannot finish a sign-in', async () => {

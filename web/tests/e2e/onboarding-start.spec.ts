@@ -99,6 +99,12 @@ test('invitation, create account, emailed code: lands past step 2, signed in', a
   await expect(page.getByText(/Send a new code in 0:\d\d/)).toBeVisible();
   await expectNoAxeViolations(page);
 
+  // Back to step 1 (back button or reopening it): this browser already has its account, so it stays on step 2.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/join\/email$/);
+  await page.goto('/join/account');
+  await expect(page).toHaveURL(/\/join\/email$/);
+
   const code = await latestJoinCode(email);
   await page.getByLabel('6-digit code').fill(code === '000000' ? '111111' : '000000');
   await page.getByRole('button', { name: 'Continue' }).click();

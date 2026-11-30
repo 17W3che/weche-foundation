@@ -6,7 +6,7 @@ import { writeAudit } from '@/modules/audit/audit';
 import { authSecret, issueChallenge, openSession, verifyChallenge, type SessionTicket } from '@/modules/identity/challenges';
 import { MAX_TOKEN } from '@/modules/identity/limits';
 import { lockStatus } from '@/modules/identity/lockout';
-import { joinPathFor } from '@/modules/identity/membership';
+import { confirmRequestAddress, joinPathFor } from '@/modules/identity/membership';
 import { scryptHasher, type Hasher } from '@/modules/identity/password';
 import { normaliseEmail } from '@/modules/identity/signIn';
 import type { Mailer } from '@/modules/mail/mailer';
@@ -198,26 +198,6 @@ async function secondsUntilResend(db: Db | Tx, accountId: string, now: Date): Pr
   return Math.max(0, Math.ceil((last.issuedAt.getTime() + RESEND_AFTER_MS - now.getTime()) / 1000));
 }
 
-/**
- * Accepts the invitation (only while still pending) and moves a step-2 request to step 3. False when the invitation
- * was revoked or taken meanwhile: the caller then refuses.
- */
-async function confirmAddress(tx: Tx, request: { requestId: string; accountId: string; invitationId: string | null }): Promise<boolean> {
-  if (request.invitationId) {
-    const accepted = await tx
-      .update(invitation)
-      .set({ status: 'accepted', acceptedAccountId: request.accountId })
-      .where(and(eq(invitation.id, request.invitationId), eq(invitation.status, 'pending')))
-      .returning({ id: invitation.id });
-    if (accepted.length === 0) return false;
-  }
-  await tx
-    .update(membershipRequest)
-    .set({ currentStep: 3 })
-    .where(and(eq(membershipRequest.id, request.requestId), eq(membershipRequest.currentStep, 2)));
-  return true;
-}
-
 export async function confirmEmail(db: Db, input: { requestId: string; code: string }, options: OnboardingOptions = {}): Promise<CodeResult> {
   const now = clockOf(options);
   const secret = authSecret(options.secret);
@@ -256,12 +236,12 @@ export async function confirmEmail(db: Db, input: { requestId: string; code: str
     });
     if (verdict.status !== 'ok') return verdict;
 
-    if (!(await confirmAddress(tx, request))) {
+    if (!(await confirmRequestAddress(tx, request))) {
       await audit('onboarding.email_code.failed', { reason: 'invitation_unavailable' });
       return { status: 'invalid' };
     }
     const session = await openSession(tx, { accountId: request.accountId, roles: [], remember: false, now });
-    await audit('onboarding.email_confirmed', {});
+    await audit('onboarding.email_confirmed', { via: 'email_step' });
     return { status: 'ok', session, path: joinPathFor({ status: 'draft', currentStep: 3 }) };
   });
 }
@@ -478,7 +458,7 @@ export async function finishResume(
     if (used.length === 0) return { status: 'invalid' };
     let step = link.step;
     if (step === 2) {
-      if (!(await confirmAddress(tx, link))) {
+      if (!(await confirmRequestAddress(tx, link))) {
         await audit('onboarding.resume.failed', { reason: 'invitation_unavailable' });
         return { status: 'invalid' };
       }
