@@ -32,6 +32,16 @@ try {
   process.exit(1);
 }
 
+if (!dryRun) {
+  try {
+    const u = new URL(url);
+    console.log(`Writing to database ${u.pathname.replace(/^\//, '')} on ${u.host}`);
+  } catch {
+    console.error('DATABASE_URL is not a valid URL');
+    process.exit(1);
+  }
+}
+
 const { db, close } = createDb(url, { max: 1 });
 let failed = false;
 try {

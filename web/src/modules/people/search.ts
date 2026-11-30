@@ -71,7 +71,7 @@ export async function findPeople(db: Db, input: { familyId: string; query: strin
     })
     .from(relationship)
     .innerJoin(person, eq(person.id, relationship.personId))
-    .where(and(eq(relationship.kind, 'parent'), inArray(relationship.relatedPersonId, rows.map((r) => r.id))))
+    .where(and(eq(person.familyId, input.familyId), eq(relationship.kind, 'parent'), inArray(relationship.relatedPersonId, rows.map((r) => r.id))))
     .orderBy(asc(person.bornOn), asc(sql`lower(${person.firstName})`), asc(person.id));
   const parentsOf = new Map<string, string[]>();
   for (const p of parentRows) parentsOf.set(p.childId, [...(parentsOf.get(p.childId) ?? []), label(p)]);

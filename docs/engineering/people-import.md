@@ -49,8 +49,16 @@ p3,Margaret,Amina,Wanjiru,1980-01-20,,A,p1,p2,,
 
 ## Running it again (idempotent)
 
-Each person is remembered by `(family, ref)`. Running the same file again changes nothing: no duplicate people, households or relationships. If you change a name, date or household in the file and run it again, that person is updated. If you add a parent link, it is added.
+Each person is remembered by `(family, ref)`. Running the same file again creates no duplicate people, households or relationships. What a re-run does:
 
-The import only adds and updates. Removing a row from the file, or clearing a `father_ref`, does not delete the person or the old relationship; fix those by hand.
+- **Name, born_on, died_on:** updated to the file's values.
+- **Household:** the person is put in the household for their label in the file (empty label: no household). A label keeps an existing household only when its already-imported members all sit in that one household and no other label has more members there. So renaming a whole label keeps the household, and moving one person to a new label gives that person a new household and leaves the others where they were. Households are never deleted, so an emptied one stays (unused).
+- **Parent links:** added when missing. A parent link already stored is never removed or changed.
+- **Spouse links and `married_on`:** a couple is added when missing. `married_on` is saved only when the couple is first created; changing or adding it on a later run does not update the stored date. Fix such dates by hand.
+- **Removed rows:** a person missing from the file is left as is. Clearing `father_ref`, `mother_ref` or `spouse_ref` does not delete the old relationship. Fix those by hand.
+
+Other checks: parent links must not form a loop, `father_ref` and `mother_ref` must differ, a parent cannot be the same person's spouse, and a quote that is never closed is an error that names the line where it opened.
 
 Keep `ref` values stable between runs. Changing a `ref` makes a new person.
+
+The script prints the database host and name before a real write (never the password).

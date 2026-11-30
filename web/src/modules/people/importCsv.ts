@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { family, household, person, relationship } from '@/db/schema';
 import { writeAudit } from '@/modules/audit/audit';
@@ -31,15 +31,16 @@ type Column = (typeof IMPORT_COLUMNS)[number];
 type Row = { line: number } & Record<Column, string>;
 
 /** Minimal RFC 4180 reader: quoted fields, doubled quotes, CRLF or LF, blank lines skipped. */
-export function parseCsv(text: string): { line: number; fields: string[] }[] {
+export function parseCsv(text: string): { records: { line: number; fields: string[] }[]; unterminatedQuoteLine: number | null } {
   const out: { line: number; fields: string[] }[] = [];
-  const src = text.replace(/^﻿/, '');
+  const src = text.replace(/^\uFEFF/, '');
   let fields: string[] = [];
   let field = '';
   let inQuotes = false;
   let line = 1;
   let startLine = 1;
   let touched = false;
+  let quoteLine = 0;
   const endRecord = () => {
     fields.push(field);
     if (touched && !(fields.length === 1 && fields[0].trim() === '')) out.push({ line: startLine, fields });
@@ -64,6 +65,7 @@ export function parseCsv(text: string): { line: number; fields: string[] }[] {
     if (!touched) startLine = line;
     if (c === '"') {
       inQuotes = true;
+      quoteLine = line;
       touched = true;
     } else if (c === ',') {
       fields.push(field);
@@ -81,8 +83,9 @@ export function parseCsv(text: string): { line: number; fields: string[] }[] {
       touched = true;
     }
   }
+  if (inQuotes) return { records: out, unterminatedQuoteLine: quoteLine };
   if (touched || field) endRecord();
-  return out;
+  return { records: out, unterminatedQuoteLine: null };
 }
 
 function validIsoDate(value: string): boolean {
@@ -104,12 +107,21 @@ export async function importPeopleCsv(db: Db, csvText: string, opts: { dryRun: b
   const result: ImportResult = { people: 0, households: 0, relationships: 0, errors: [] };
   const fail = (line: number, message: string) => result.errors.push({ line, message });
 
-  const records = parseCsv(csvText);
+  const { records, unterminatedQuoteLine } = parseCsv(csvText);
+  if (unterminatedQuoteLine !== null) {
+    fail(unterminatedQuoteLine, 'Unterminated quote: a field opened with " is never closed');
+    return result;
+  }
   if (records.length === 0) {
     fail(1, 'The file is empty');
     return result;
   }
   const header = records[0].fields.map((h) => h.trim());
+  const dupHeaders = header.filter((h, i) => header.indexOf(h) !== i);
+  if (dupHeaders.length) {
+    fail(records[0].line, `Duplicate column name(s): ${[...new Set(dupHeaders)].join(', ')}`);
+    return result;
+  }
   const missing = IMPORT_COLUMNS.filter((c) => !header.includes(c));
   const unknown = header.filter((h) => !(IMPORT_COLUMNS as readonly string[]).includes(h));
   if (missing.length || unknown.length) {
@@ -169,6 +181,33 @@ export async function importPeopleCsv(db: Db, csvText: string, opts: { dryRun: b
       }
     }
     if (r.married_on && !r.spouse_ref) fail(r.line, 'married_on needs a spouse_ref');
+    if (r.father_ref && r.father_ref === r.mother_ref) fail(r.line, 'father_ref and mother_ref cannot be the same person');
+    if (r.spouse_ref && (r.spouse_ref === r.father_ref || r.spouse_ref === r.mother_ref)) {
+      fail(r.line, 'A parent cannot also be the spouse');
+    }
+  }
+  // A person cannot be their own ancestor, and a couple cannot also be parent and child.
+  const parentsOfRef = (ref: string) => [byRef.get(ref)?.father_ref, byRef.get(ref)?.mother_ref].filter((x): x is string => !!x && x !== ref && byRef.has(x));
+  const state = new Map<string, 1 | 2>();
+  const cycleLines = new Set<number>();
+  const visit = (ref: string, stack: string[]) => {
+    state.set(ref, 1);
+    stack.push(ref);
+    for (const parent of parentsOfRef(ref)) {
+      if (state.get(parent) === 1) {
+        for (const member of stack.slice(stack.indexOf(parent))) cycleLines.add(byRef.get(member)!.line);
+      } else if (!state.has(parent)) visit(parent, stack);
+    }
+    stack.pop();
+    state.set(ref, 2);
+  };
+  for (const ref of byRef.keys()) if (!state.has(ref)) visit(ref, []);
+  for (const line of cycleLines) fail(line, 'Parent links form a loop (a person cannot be their own ancestor)');
+  for (const r of rows) {
+    if (!r.ref || byRef.get(r.ref) !== r || !r.spouse_ref || !byRef.has(r.spouse_ref)) continue;
+    if (parentsOfRef(r.spouse_ref).includes(r.ref)) {
+      fail(r.line, 'A parent and child cannot be listed as spouses');
+    }
   }
   if (result.errors.length) {
     result.errors.sort((a, b) => a.line - b.line);
@@ -197,21 +236,42 @@ export async function importPeopleCsv(db: Db, csvText: string, opts: { dryRun: b
   if (opts.dryRun) return result;
 
   await db.transaction(async (tx) => {
-    // Households: reuse the one an already-imported member of the same label has, else create one.
-    const householdId = new Map<string, string>();
+    // Households: one per (family, label). Reuse an existing household only when the
+    // label's already-imported members all sit in it and no other label has a larger claim.
+    const refList = rows.map((r) => r.ref);
+    const current = refList.length
+      ? await tx
+          .select({ familyId: person.familyId, importRef: person.importRef, householdId: person.householdId })
+          .from(person)
+          .where(inArray(person.importRef, refList))
+      : [];
+    const currentHousehold = new Map<string, string | null>();
+    for (const c of current) currentHousehold.set(`${c.familyId}\u0000${c.importRef}`, c.householdId);
+    const claims = new Map<string, Map<string, number>>(); // key -> household id -> members in it
     for (const key of householdKeys) {
       const [fid, label] = key.split('\u0000');
-      const refs = rows.filter((r) => r.household === label && familyOf.get(r.ref) === fid).map((r) => r.ref);
-      const existing = await tx
-        .select({ householdId: person.householdId })
-        .from(person)
-        .where(sql`${person.familyId} = ${fid} AND ${person.importRef} IN ${refs} AND ${person.householdId} IS NOT NULL`)
-        .limit(1);
-      if (existing[0]?.householdId) householdId.set(key, existing[0].householdId);
-      else {
-        const [created] = await tx.insert(household).values({ familyId: fid }).returning({ id: household.id });
-        householdId.set(key, created.id);
+      const counts = new Map<string, number>();
+      for (const r of rows) {
+        if (r.household !== label || familyOf.get(r.ref) !== fid) continue;
+        const h = currentHousehold.get(`${fid}\u0000${r.ref}`);
+        if (h) counts.set(h, (counts.get(h) ?? 0) + 1);
       }
+      claims.set(key, counts);
+    }
+    const owner = new Map<string, string>(); // household id -> label key that keeps it
+    for (const [key, counts] of claims) {
+      if (counts.size !== 1) continue;
+      const [h, n] = [...counts][0];
+      const rival = owner.get(h);
+      if (!rival || n > claims.get(rival)!.get(h)! || (n === claims.get(rival)!.get(h)! && key < rival)) owner.set(h, key);
+    }
+    const householdId = new Map<string, string>();
+    for (const [h, key] of owner) householdId.set(key, h);
+    for (const key of [...householdKeys].sort()) {
+      if (householdId.has(key)) continue;
+      const [fid] = key.split('\u0000');
+      const [created] = await tx.insert(household).values({ familyId: fid }).returning({ id: household.id });
+      householdId.set(key, created.id);
     }
 
     const personId = new Map<string, string>();

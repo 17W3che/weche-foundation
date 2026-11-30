@@ -101,4 +101,14 @@ describe('findPeople', () => {
     const [s] = await findPeople(t.db, { familyId: f, query: 'Peter' });
     expect(s.relationText).toBe('Family member');
   });
+
+  it('never shows a parent from another family in relation text', async () => {
+    const f = await fam('Henry');
+    const other = await fam('George');
+    const outsider = await person(other, 'Outsider', 'Zzz');
+    const kid = await person(f, 'Insider', 'Kid');
+    await parent(outsider, kid);
+    const [r] = await findPeople(t.db, { familyId: f, query: 'Insider' });
+    expect(r.relationText).toBe('Family member');
+  });
 });

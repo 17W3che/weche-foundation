@@ -114,3 +114,82 @@ describe('importPeopleCsv', () => {
     expect(await count(`relationship r JOIN person p ON p.id = r.person_id WHERE p.import_ref = 'r2'`)).toBe(1);
   });
 });
+
+describe('importPeopleCsv: households on re-run', () => {
+  it('moving one person to a new label gives them a new household', async () => {
+    const f = 'Mary';
+    const v1 = [HEADER, `h1,${f},A,X,,,L1,,,,`, `h2,${f},B,X,,,L1,,,,`, `h3,${f},C,X,,,L1,,,,`].join('\n');
+    await importPeopleCsv(t.db, v1, { dryRun: false });
+    const hh = async (ref: string) => (await q<{ household_id: string }>(`SELECT household_id FROM person WHERE import_ref = $1`, [ref]))[0].household_id;
+    const [a, b, c] = [await hh('h1'), await hh('h2'), await hh('h3')];
+    expect(a).toBe(b);
+    expect(a).toBe(c);
+    const v2 = [HEADER, `h1,${f},A,X,,,L1,,,,`, `h2,${f},B,X,,,L1,,,,`, `h3,${f},C,X,,,L2,,,,`].join('\n');
+    const r = await importPeopleCsv(t.db, v2, { dryRun: false });
+    expect(r.households).toBe(2);
+    expect(await hh('h1')).toBe(a);
+    expect(await hh('h2')).toBe(a);
+    const moved = await hh('h3');
+    expect(moved).not.toBe(a);
+    // and re-running v2 is stable
+    await importPeopleCsv(t.db, v2, { dryRun: false });
+    expect(await hh('h3')).toBe(moved);
+    expect(await hh('h1')).toBe(a);
+  });
+
+  it('renaming a label keeps the household', async () => {
+    const f = 'Tabitha';
+    await importPeopleCsv(t.db, [HEADER, `n1,${f},A,X,,,Old,,,,`, `n2,${f},B,X,,,Old,,,,`].join('\n'), { dryRun: false });
+    const before = await q(`SELECT household_id FROM person WHERE import_ref IN ('n1','n2')`);
+    await importPeopleCsv(t.db, [HEADER, `n1,${f},A,X,,,New,,,,`, `n2,${f},B,X,,,New,,,,`].join('\n'), { dryRun: false });
+    const after = await q(`SELECT household_id FROM person WHERE import_ref IN ('n1','n2')`);
+    expect(after).toEqual(before);
+  });
+});
+
+describe('importPeopleCsv: relationship validation', () => {
+  const run = (rowsText: string[]) => importPeopleCsv(t.db, [HEADER, ...rowsText].join('\n'), { dryRun: true });
+
+  it('rejects a parent loop and reports rows on it', async () => {
+    const r = await run(['c1,Elizabeth,A,X,,,,c2,,,', 'c2,Elizabeth,B,X,,,,c1,,,', 'c3,Elizabeth,C,X,,,,,,,']);
+    expect(r.errors.map((e) => e.line)).toEqual([2, 3]);
+    expect(r.errors[0].message).toMatch(/loop/);
+  });
+
+  it('rejects a longer loop through the mother side', async () => {
+    const r = await run(['d1,Elizabeth,A,X,,,,,d2,,', 'd2,Elizabeth,B,X,,,,d3,,,', 'd3,Elizabeth,C,X,,,,d1,,,']);
+    expect(r.errors.map((e) => e.line)).toEqual([2, 3, 4]);
+  });
+
+  it('rejects father_ref equal to mother_ref', async () => {
+    const r = await run(['e1,Elizabeth,A,X,,,,e2,e2,,', 'e2,Elizabeth,B,X,,,,,,,']);
+    expect(r.errors).toEqual([{ line: 2, message: expect.stringMatching(/same person/) }]);
+  });
+
+  it('rejects a parent who is also the spouse, either way round', async () => {
+    const r1 = await run(['f1,Elizabeth,A,X,,,,f2,,f2,', 'f2,Elizabeth,B,X,,,,,,,']);
+    expect(r1.errors.map((e) => e.line)).toEqual([2]);
+    const r2 = await run(['g1,Elizabeth,A,X,,,,g2,,,', 'g2,Elizabeth,B,X,,,,,,g1,']);
+    expect(r2.errors.map((e) => e.line)).toEqual([3]);
+  });
+
+  it('rejects self parent, self spouse and married_on without a spouse', async () => {
+    const r = await run(['s1,Elizabeth,A,X,,,,s1,,,', 's2,Elizabeth,B,X,,,,,,s2,', 's3,Elizabeth,C,X,,,,,,,2000-01-01']);
+    expect(r.errors.map((e) => e.line)).toEqual([2, 3, 4]);
+    expect(r.errors[0].message).toMatch(/same person/);
+    expect(r.errors[2].message).toMatch(/needs a spouse_ref/);
+  });
+});
+
+describe('importPeopleCsv: file shape', () => {
+  it('rejects an unterminated quote with its starting line', async () => {
+    const r = await importPeopleCsv(t.db, `${HEADER}\nu1,Beth,"Open,X,,,,,,,\nu2,Beth,A,B,,,,,,,`, { dryRun: true });
+    expect(r.errors).toEqual([{ line: 2, message: expect.stringMatching(/Unterminated quote/) }]);
+  });
+
+  it('rejects duplicate header names', async () => {
+    const r = await importPeopleCsv(t.db, `${HEADER},ref\nu1,Beth,A,B,,,,,,,,`, { dryRun: true });
+    expect(r.errors[0].message).toMatch(/Duplicate column/);
+  });
+});
+
