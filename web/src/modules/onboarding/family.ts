@@ -104,7 +104,9 @@ export async function familyStepView(db: Db, requestId: string): Promise<FamilyS
     const [row] = await db.select({ name: family.name }).from(family).where(eq(family.id, familyId));
     return row ? `${row.name} family` : null;
   };
-  if (request.kind === 'spouse' && request.invitationFamilyId && request.spouseOfPersonId) {
+  if (request.kind === 'spouse') {
+    // A spouse invitation never falls back to the picker: without the person they married there is nothing to show.
+    if (!request.invitationFamilyId || !request.spouseOfPersonId) return null;
     const [spouse] = await db.select({ firstName: person.firstName, lastName: person.lastName }).from(person).where(eq(person.id, request.spouseOfPersonId));
     const familyLabel = await labelOf(request.invitationFamilyId);
     if (!spouse || !familyLabel) return null;
@@ -130,15 +132,14 @@ export async function chooseFamily(db: Db, input: { requestId: string; familyId:
     if (!request || request.kind === 'spouse') return { status: 'invalid' } as const;
     const [known] = await tx.select({ id: family.id }).from(family).where(eq(family.id, familyId));
     if (!known) return { status: 'invalid' } as const;
-    const changed = request.familyId !== familyId;
-    if (changed) {
+    if (request.familyId !== familyId) {
       // A different family means the earlier person (and any "add me" note) no longer applies: back to choosing.
       await tx
         .update(membershipRequest)
         .set({ familyId, personId: null, addNote: null, addRequestedAt: null, currentStep: 3 })
         .where(eq(membershipRequest.id, request.id));
+      await audit(tx, request, 'onboarding.family_chosen', { changed: true }, options);
     }
-    await audit(tx, request, 'onboarding.family_chosen', { changed }, options);
     return { status: 'ok' } as const;
   });
 }
@@ -193,49 +194,84 @@ export async function searchPeopleForRequest(
 
 export type ClaimResult = { status: 'ok' } | { status: 'taken' } | { status: 'invalid' };
 
+/** Statuses in which a request holds its person: with the committee, or approved. A draft holds nobody. */
+const HOLDING = sql`('submitted', 'question', 'approved')`;
+
+/** True when a request other than `requestId`, in a holding status, already has this person. */
+async function heldByAnother(tx: Tx, personId: string, requestId: string): Promise<boolean> {
+  const [holder] = await tx
+    .select({ id: membershipRequest.id })
+    .from(membershipRequest)
+    .where(and(eq(membershipRequest.personId, personId), sql`${membershipRequest.id} <> ${requestId}`, sql`${membershipRequest.status} in ${HOLDING}`))
+    .limit(1);
+  return Boolean(holder);
+}
+
+const isUniqueViolation = (error: unknown): boolean => {
+  for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
+    if ((e as { code?: unknown }).code === '23505') return true;
+  }
+  return false;
+};
+
+/**
+ * Claims a person for the draft. Drafts hold nobody: two applicants may both pick the same person while drafting, and
+ * the one whose request is submitted first holds them (see `assertPersonStillClaimable`). `taken` means someone else
+ * already holds this person, or the person already has an account; it never says who.
+ */
 export async function claimPerson(db: Db, input: { requestId: string; personId: string }, options: FamilyOptions = {}): Promise<ClaimResult> {
   const personId = String(input.personId ?? '');
   if (!UUID.test(personId)) return { status: 'invalid' };
   const now = clockOf(options);
-  return db.transaction(async (tx): Promise<ClaimResult> => {
-    const request = await openDraft(tx, input.requestId, true);
-    if (!request || request.kind === 'spouse' || !request.familyId) return { status: 'invalid' };
-    // Locked: two claims of one person run one after the other.
-    const [target] = await tx
-      .select({
-        familyId: person.familyId,
-        accountId: person.accountId,
-        diedOn: person.diedOn,
-        bornOn: person.bornOn,
-        managedBy: person.managedByPersonId,
-      })
-      .from(person)
-      .where(eq(person.id, personId))
-      .for('update');
-    if (!target || target.familyId !== request.familyId || target.accountId !== null || target.diedOn !== null || target.managedBy !== null) return { status: 'invalid' };
-    if (target.bornOn !== null && target.bornOn > adultCutoff(now)) return { status: 'invalid' };
+  try {
+    return await db.transaction(async (tx): Promise<ClaimResult> => {
+      const request = await openDraft(tx, input.requestId, true);
+      if (!request || request.kind === 'spouse' || !request.familyId) return { status: 'invalid' };
+      // Locked: claims and submit-time checks of one person run one after the other.
+      const [target] = await tx
+        .select({
+          familyId: person.familyId,
+          accountId: person.accountId,
+          diedOn: person.diedOn,
+          bornOn: person.bornOn,
+          managedBy: person.managedByPersonId,
+        })
+        .from(person)
+        .where(eq(person.id, personId))
+        .for('update');
+      if (!target || target.familyId !== request.familyId || target.diedOn !== null || target.managedBy !== null) return { status: 'invalid' };
+      if (target.bornOn !== null && target.bornOn > adultCutoff(now)) return { status: 'invalid' };
 
-    const [holder] = await tx
-      .select({ id: membershipRequest.id })
-      .from(membershipRequest)
-      .where(
-        and(
-          eq(membershipRequest.personId, personId),
-          sql`${membershipRequest.id} <> ${request.id}`,
-          sql`${membershipRequest.status} in ('draft', 'submitted', 'question', 'approved')`,
-        ),
-      );
-    if (holder) {
-      await audit(tx, request, 'onboarding.person_claim_refused', { reason: 'taken' }, options);
-      return { status: 'taken' };
-    }
-    await tx
-      .update(membershipRequest)
-      .set({ personId, addNote: null, addRequestedAt: null, currentStep: 4 })
-      .where(eq(membershipRequest.id, request.id));
-    await audit(tx, request, 'onboarding.person_claimed', {}, options);
-    return { status: 'ok' };
-  });
+      if (target.accountId !== null || (await heldByAnother(tx, personId, request.id))) {
+        await audit(tx, request, 'onboarding.person_claim_refused', { reason: 'taken' }, options);
+        return { status: 'taken' };
+      }
+      await tx
+        .update(membershipRequest)
+        .set({ personId, addNote: null, addRequestedAt: null, currentStep: 4 })
+        .where(eq(membershipRequest.id, request.id));
+      await audit(tx, request, 'onboarding.person_claimed', {}, options);
+      return { status: 'ok' };
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return { status: 'taken' };
+    throw error;
+  }
+}
+
+/**
+ * For the submit step (Task 10), inside ITS transaction, before the request leaves 'draft': locks the person row and
+ * says whether the request's person can still be held. `taken` when another request in submitted, question or
+ * approved already holds them, or they now have an account. A request with no person (add-me, spouse) is `ok`.
+ * Because the person row is locked, two drafts submitting for one person are checked one at a time: the first one to
+ * become 'submitted' (in that same transaction) wins and the second gets `taken`.
+ */
+export async function assertPersonStillClaimable(tx: Tx, requestId: string): Promise<{ status: 'ok' } | { status: 'taken' }> {
+  const [request] = await tx.select({ personId: membershipRequest.personId }).from(membershipRequest).where(eq(membershipRequest.id, requestId));
+  if (!request?.personId) return { status: 'ok' };
+  const [target] = await tx.select({ accountId: person.accountId }).from(person).where(eq(person.id, request.personId)).for('update');
+  if (!target || target.accountId !== null) return { status: 'taken' };
+  return (await heldByAnother(tx, request.personId, requestId)) ? { status: 'taken' } : { status: 'ok' };
 }
 
 // ---------------------------------------------------------------------------------------------- "ask the committee to add me"

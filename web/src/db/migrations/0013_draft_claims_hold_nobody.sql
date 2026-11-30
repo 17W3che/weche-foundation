@@ -1,0 +1,2 @@
+DROP INDEX "membership_request_open_person_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "membership_request_open_person_unique" ON "membership_request" USING btree ("person_id") WHERE "membership_request"."person_id" is not null and "membership_request"."status" in ('submitted', 'question', 'approved');

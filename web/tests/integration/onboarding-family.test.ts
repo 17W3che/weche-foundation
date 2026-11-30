@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   askCommitteeToAdd,
+  assertPersonStillClaimable,
   chooseFamily,
   claimPerson,
   confirmSpouseFamily,
@@ -10,6 +11,7 @@ import {
   SEARCH_LIMIT,
   SEARCH_WINDOW_MS,
 } from '@/modules/onboarding/family';
+import { sql } from 'drizzle-orm';
 import { createTestDb } from './setup';
 
 let t: Awaited<ReturnType<typeof createTestDb>>;
@@ -145,7 +147,6 @@ describe('claimPerson', () => {
     const guardian = await newPerson(david, 'Guard', 'Ian');
     const cases: Record<string, string> = {
       'other family': await newPerson(margaret, 'Other', 'Family'),
-      'has account': await newPerson(david, 'Has', 'Account', { account: true }),
       deceased: await newPerson(david, 'Late', 'Person', { died: '2015-03-01' }),
       dependant: await newPerson(david, 'Dep', 'Endant', { managedBy: guardian }),
       'under 18': await newPerson(david, 'Young', 'One', { born: '2012-01-01' }),
@@ -162,6 +163,13 @@ describe('claimPerson', () => {
     expect((await claimPerson(t.db, { requestId: a.requestId, personId: unknown }, opts())).status).toBe('ok');
   });
 
+  it('a person who already has an account is taken, with the same answer as a held person', async () => {
+    const a = await applicant({ familyId: david });
+    const p = await newPerson(david, 'Has', 'Account', { account: true });
+    expect(await claimPerson(t.db, { requestId: a.requestId, personId: p }, opts())).toEqual({ status: 'taken' });
+    expect((await requestRow(a.requestId)).person_id).toBeNull();
+  });
+
   it('refuses with no family chosen, an unknown person, a bad id, or a request that is not an open draft', async () => {
     const p = await newPerson(david, 'Plain', 'Person');
     const none = await applicant();
@@ -175,14 +183,16 @@ describe('claimPerson', () => {
     }
   });
 
-  it('a second open request claiming the same person gets taken, without revealing who', async () => {
+  it('drafts hold nobody: two drafts may claim one person, but once one is submitted the next claim is taken', async () => {
     const p = await newPerson(david, 'Contested', 'Person');
     const first = await applicant({ familyId: david });
     const second = await applicant({ familyId: david });
     expect((await claimPerson(t.db, { requestId: first.requestId, personId: p }, opts())).status).toBe('ok');
-    const result = await claimPerson(t.db, { requestId: second.requestId, personId: p }, opts());
-    expect(result).toEqual({ status: 'taken' });
-    expect(await requestRow(second.requestId)).toMatchObject({ person_id: null, current_step: 3 });
+    expect((await claimPerson(t.db, { requestId: second.requestId, personId: p }, opts())).status).toBe('ok');
+    await q(`UPDATE membership_request SET status = 'submitted' WHERE id = $1`, [first.requestId]);
+    const third = await applicant({ familyId: david });
+    expect(await claimPerson(t.db, { requestId: third.requestId, personId: p }, opts())).toEqual({ status: 'taken' });
+    expect(await requestRow(third.requestId)).toMatchObject({ person_id: null, current_step: 3 });
   });
 
   it('a rejected request frees the person; submitted, question and approved ones still hold them', async () => {
@@ -202,23 +212,65 @@ describe('claimPerson', () => {
     expect((await claimPerson(t.db, { requestId: other.requestId, personId: p }, opts())).status).toBe('ok');
   });
 
-  it('two parallel claims of one person: exactly one wins', async () => {
-    for (let round = 0; round < 5; round++) {
-      const p = await newPerson(david, `Race${round}`, 'Person');
-      const requests = await Promise.all([1, 2, 3].map(() => applicant({ familyId: david })));
-      const results = await Promise.all(requests.map((r) => claimPerson(t.db, { requestId: r.requestId, personId: p }, opts())));
-      expect(results.filter((r) => r.status === 'ok')).toHaveLength(1);
-      expect(results.filter((r) => r.status === 'taken')).toHaveLength(2);
-      expect(await q(`SELECT id FROM membership_request WHERE person_id = $1`, [p])).toHaveLength(1);
-    }
-  });
-
-  it('the database itself refuses two open requests for one person', async () => {
+  it('the database refuses two held requests for one person, but not two drafts', async () => {
     const p = await newPerson(david, 'Index', 'Backstop');
     const a = await applicant({ familyId: david });
     const b = await applicant({ familyId: david });
     await q(`UPDATE membership_request SET person_id = $2 WHERE id = $1`, [a.requestId, p]);
-    await expect(q(`UPDATE membership_request SET person_id = $2 WHERE id = $1`, [b.requestId, p])).rejects.toThrow(/membership_request_open_person_unique/);
+    await q(`UPDATE membership_request SET person_id = $2 WHERE id = $1`, [b.requestId, p]); // two drafts: fine
+    await q(`UPDATE membership_request SET status = 'submitted' WHERE id = $1`, [a.requestId]);
+    await expect(q(`UPDATE membership_request SET status = 'question' WHERE id = $1`, [b.requestId])).rejects.toThrow(/membership_request_open_person_unique/);
+  });
+});
+
+describe('assertPersonStillClaimable (the submit-time check)', () => {
+  /** What Task 10's submit does: check inside the transaction, then become 'submitted' in that same transaction. */
+  const submit = (requestId: string) =>
+    t.db.transaction(async (tx) => {
+      const verdict = await assertPersonStillClaimable(tx, requestId);
+      if (verdict.status === 'ok') await tx.execute(sql`UPDATE membership_request SET status = 'submitted' WHERE id = ${requestId}`);
+      return verdict;
+    });
+
+  it('is ok for a free person, a request with no person, and the holder itself', async () => {
+    const p = await newPerson(david, 'Free', 'Submitter');
+    const a = await applicant({ familyId: david });
+    await claimPerson(t.db, { requestId: a.requestId, personId: p }, opts());
+    expect(await t.db.transaction((tx) => assertPersonStillClaimable(tx, a.requestId))).toEqual({ status: 'ok' });
+    const none = await applicant({ familyId: david });
+    expect(await t.db.transaction((tx) => assertPersonStillClaimable(tx, none.requestId))).toEqual({ status: 'ok' });
+    await q(`UPDATE membership_request SET status = 'submitted' WHERE id = $1`, [a.requestId]);
+    expect(await t.db.transaction((tx) => assertPersonStillClaimable(tx, a.requestId))).toEqual({ status: 'ok' });
+  });
+
+  it('is taken once another request holds the person, or the person has an account', async () => {
+    const p = await newPerson(david, 'Late', 'Submitter');
+    const first = await applicant({ familyId: david });
+    const second = await applicant({ familyId: david });
+    await claimPerson(t.db, { requestId: first.requestId, personId: p }, opts());
+    await claimPerson(t.db, { requestId: second.requestId, personId: p }, opts());
+    expect(await submit(first.requestId)).toEqual({ status: 'ok' });
+    expect(await submit(second.requestId)).toEqual({ status: 'taken' });
+    expect((await requestRow(second.requestId)).status).toBe('draft');
+    // An account created for the person meanwhile.
+    const q2 = await newPerson(david, 'Became', 'Member');
+    const c = await applicant({ familyId: david });
+    await claimPerson(t.db, { requestId: c.requestId, personId: q2 }, opts());
+    const acc = (await q<{ id: string }>(`INSERT INTO account (email) VALUES ('became@example.test') RETURNING id`))[0].id;
+    await q(`UPDATE person SET account_id = $2 WHERE id = $1`, [q2, acc]);
+    expect(await submit(c.requestId)).toEqual({ status: 'taken' });
+  });
+
+  it('two drafts submitting in parallel: exactly one gets ok', async () => {
+    for (let round = 0; round < 5; round++) {
+      const p = await newPerson(david, `Race${round}`, 'Person');
+      const requests = await Promise.all([1, 2, 3].map(() => applicant({ familyId: david })));
+      for (const r of requests) expect((await claimPerson(t.db, { requestId: r.requestId, personId: p }, opts())).status).toBe('ok');
+      const results = await Promise.all(requests.map((r) => submit(r.requestId)));
+      expect(results.filter((r) => r.status === 'ok')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'taken')).toHaveLength(2);
+      expect(await q(`SELECT id FROM membership_request WHERE person_id = $1 AND status = 'submitted'`, [p])).toHaveLength(1);
+    }
   });
 });
 
@@ -331,7 +383,7 @@ describe('searchPeopleForRequest', () => {
     for (const m of result.matches) expect(Object.keys(m).sort()).toEqual(['displayName', 'householdNumber', 'personId', 'relationText']);
   });
 
-  it('hides people another open request holds, but not the applicant’s own claim', async () => {
+  it('hides people a submitted request holds, not drafts, and keeps the applicant\u2019s own claim', async () => {
     const other = await applicant({ familyId: searchFamily });
     const mine = await applicant({ familyId: searchFamily });
     const [s] = await q<{ id: string }>(`SELECT id FROM person WHERE first_name = 'Sofia' AND last_name = 'Sexample'`);
@@ -340,9 +392,13 @@ describe('searchPeopleForRequest', () => {
       const res = await searchPeopleForRequest(t.db, { requestId: r.requestId, accountId: r.accountId, query: 'sofia' }, opts());
       return res.status === 'ok' ? res.matches.map((m) => m.displayName).sort() : res.status;
     };
+    expect(await seen(mine)).toEqual(['Sofia G.', 'Sofia S.']); // a draft claim hides nobody
+    await q(`UPDATE membership_request SET status = 'submitted' WHERE id = $1`, [other.requestId]);
     expect(await seen(mine)).toEqual(['Sofia G.']);
-    expect(await seen(other)).toEqual(['Sofia G.', 'Sofia S.']);
-    // A rejected claim frees the person for everyone.
+    // The applicant's own claim stays visible to them.
+    await claimPerson(t.db, { requestId: mine.requestId, personId: (await q<{ id: string }>(`SELECT id FROM person WHERE last_name = 'Guardian' AND first_name = 'Sofia'`))[0].id }, opts());
+    expect(await seen(mine)).toEqual(['Sofia G.']);
+    // A rejected request frees the person for everyone.
     await q(`UPDATE membership_request SET status = 'rejected' WHERE id = $1`, [other.requestId]);
     expect(await seen(mine)).toEqual(['Sofia G.', 'Sofia S.']);
   });

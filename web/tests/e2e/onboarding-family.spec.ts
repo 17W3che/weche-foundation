@@ -72,7 +72,9 @@ test('choose David family with the keyboard, search, claim a person and land on 
 
   expect(await requestOf(email)).toMatchObject({ current_step: 4, family: 'David', person: 'Naomi', first_name: 'Amina Grace' });
 
-  // A second applicant no longer sees Naomi in the list.
+  // While the first request is a draft Naomi is still listed for others; once it is with the committee she is not.
+  // (Submitting is Task 10, so the status is set directly.)
+  await withE2eSql((sql) => sql`UPDATE membership_request SET status = 'submitted' WHERE account_id = (SELECT id FROM account WHERE email = ${email})`);
   const second = applicantEmail(PREFIX);
   const other = await page.context().browser()!.newContext({ baseURL: 'http://localhost:3107' });
   try {

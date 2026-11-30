@@ -37,7 +37,7 @@ export function adultCutoff(now: Date): string {
 
 /**
  * With `claimableFor`, only people the applicant could actually claim are listed: no dependants (they are claimed by
- * their guardian), nobody deceased, nobody under 18, and nobody another open request already holds.
+ * their guardian), nobody deceased, nobody under 18, and nobody another request already holds (submitted, question or approved; drafts hold nobody).
  */
 export interface FindOptions {
   claimableFor?: { requestId: string; now: Date };
@@ -57,7 +57,7 @@ export async function findPeople(db: Db, input: { familyId: string; query: strin
       isNull(person.managedByPersonId),
       isNull(person.diedOn),
       or(isNull(person.bornOn), sql`${person.bornOn} <= ${adultCutoff(now)}`)!,
-      sql`not exists (select 1 from ${membershipRequest} r where r.person_id = ${person.id} and r.id <> ${requestId} and r.status in ('draft', 'submitted', 'question', 'approved'))`,
+      sql`not exists (select 1 from ${membershipRequest} r where r.person_id = ${person.id} and r.id <> ${requestId} and r.status in ('submitted', 'question', 'approved'))`,
     );
   }
   if (term) {

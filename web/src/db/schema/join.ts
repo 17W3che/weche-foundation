@@ -88,10 +88,11 @@ export const membershipRequest = pgTable(
     check('membership_request_status_check', sql`${t.status} in ('draft', 'submitted', 'question', 'approved', 'rejected')`),
     check('membership_request_current_step_check', sql`${t.currentStep} between 1 and 5`),
     check('membership_request_add_note_check', sql`char_length(${t.addNote}) <= 500`),
-    // One person is claimed by at most one open request; a rejected request frees them.
+    // A person is held by at most one request that is with the committee or approved. Drafts hold nobody (an
+    // abandoned draft must not block the real person); a rejected request frees them.
     uniqueIndex('membership_request_open_person_unique')
       .on(t.personId)
-      .where(sql`${t.personId} is not null and ${t.status} in ('draft', 'submitted', 'question', 'approved')`),
+      .where(sql`${t.personId} is not null and ${t.status} in ('submitted', 'question', 'approved')`),
   ],
 );
 

@@ -54,8 +54,8 @@ export function YourName({
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-md rounded-lg border border-line bg-surface p-lg" noValidate>
       <div className="grid gap-md sm:grid-cols-2">
-        <Input label="First name" name="firstName" defaultValue={name.firstName} autoComplete="given-name" error={errors.firstName} maxLength={120} required />
-        <Input label="Last name" name="lastName" defaultValue={name.lastName} autoComplete="family-name" error={errors.lastName} maxLength={120} required />
+        <Input label="First name" name="firstName" defaultValue={name.firstName} autoComplete="given-name" error={errors.firstName} maxLength={60} required />
+        <Input label="Last name" name="lastName" defaultValue={name.lastName} autoComplete="family-name" error={errors.lastName} maxLength={60} required />
       </div>
       <div className="flex flex-wrap gap-sm">
         <Button variant="primary" type="submit" loading={saving}>

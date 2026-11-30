@@ -37,16 +37,16 @@ export async function searchPeopleAction(query: string): Promise<SearchState> {
 export async function claimPersonAction(personId: string): Promise<ClaimState> {
   const { requestId } = await mine();
   const result = await claimPerson(db, { requestId, personId: String(personId ?? '').slice(0, 64) });
-  if (result.status === 'ok') redirect(next());
-  if (result.status === 'taken') return { status: 'taken', message: 'Someone already has an account for this person. Ask the committee for help.' };
+  if (result?.status === 'ok') redirect(next());
+  if (result?.status === 'taken') return { status: 'taken', message: 'Someone else is already confirming this person. Choose again, or ask the committee for help.' };
   return { status: 'error', message: 'You cannot choose this person. Choose someone else, or ask the committee to add you.' };
 }
 
 export async function askCommitteeAction(note: string): Promise<AskState> {
   const { requestId } = await mine();
   const result = await askCommitteeToAdd(db, { requestId, note: String(note ?? '').slice(0, MAX_NOTE + 1) });
-  if (result.status === 'ok') redirect(next());
-  return { status: 'error', message: result.message ?? TROUBLE };
+  if (result?.status === 'ok') redirect(next());
+  return { status: 'error', message: result?.message ?? TROUBLE };
 }
 
 export async function changeNameAction(firstName: string, lastName: string): Promise<NameResult> {
@@ -58,5 +58,5 @@ export async function changeNameAction(firstName: string, lastName: string): Pro
 export async function confirmSpouseAction(): Promise<void> {
   const { requestId } = await mine();
   const result = await confirmSpouseFamily(db, { requestId });
-  redirect(result.status === 'ok' ? next() : '/join');
+  redirect(result?.status === 'ok' ? next() : '/join');
 }

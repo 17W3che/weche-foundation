@@ -92,6 +92,13 @@
       "when": 1796051094961,
       "tag": "0012_family_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796052033052,
+      "tag": "0013_draft_claims_hold_nobody",
+      "breakpoints": true
     }
   ]
 }

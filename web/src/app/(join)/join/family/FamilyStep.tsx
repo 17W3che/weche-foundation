@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState, useTransition } from 'react';
+import { useEffect, useId, useRef, useState, useTransition } from 'react';
 import type { NameResult } from '@/modules/onboarding/family';
 import type { PersonMatch } from '@/modules/people/search';
 import { Alert, Button, Card, Input } from '@/ui';
@@ -44,6 +44,7 @@ export function FamilyStep({
   actions: FamilyActions;
 }) {
   const noteId = useId();
+  const alertRef = useRef<HTMLDivElement>(null);
   const [familyId, setFamilyId] = useState(initialFamilyId);
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<PersonMatch[] | null>(null);
@@ -57,6 +58,11 @@ export function FamilyStep({
   const [claiming, startClaiming] = useTransition();
   const [asking, startAsking] = useTransition();
   const familyLabel = families.find((f) => f.id === familyId)?.label ?? null;
+
+  // After a refused claim the focus goes to the message, not to the page body (the clicked button is disabled now).
+  useEffect(() => {
+    if (problem) alertRef.current?.focus();
+  }, [problem]);
 
   useEffect(() => {
     if (!familyId) return;
@@ -135,14 +141,22 @@ export function FamilyStep({
       <Card>
         <FamilyPicker families={families} value={familyId} onChange={onChoose} disabled={choosing && !familyId} />
       </Card>
-      {problem && familyId === null && <Alert tone={problem.tone}>{problem.text}</Alert>}
+      {problem && familyId === null && (
+        <div ref={alertRef} tabIndex={-1} className="rounded-md outline-offset-2">
+          <Alert tone={problem.tone}>{problem.text}</Alert>
+        </div>
+      )}
 
       {familyId && familyLabel && (
         <section aria-labelledby="find-yourself" className="flex flex-col gap-lg">
           <h2 id="find-yourself" className="text-h2 text-primary">
             Find yourself in {familyLabel}
           </h2>
-          {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
+          {problem && (
+            <div ref={alertRef} tabIndex={-1} className="rounded-md outline-offset-2">
+              <Alert tone={problem.tone}>{problem.text}</Alert>
+            </div>
+          )}
           <Card>
             <div className="flex flex-col gap-md">
               <Input label="Search by name" type="search" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={60} autoComplete="off" />

@@ -165,6 +165,7 @@ describe('YourName', () => {
     const first = screen.getByLabelText('First name');
     const last = screen.getByLabelText('Last name');
     expect((first as HTMLInputElement).value).toBe('Amina');
+    expect((first as HTMLInputElement).maxLength).toBe(60);
     expect(await axe(container)).toHaveNoViolations();
     await userEvent.clear(first);
     await userEvent.type(first, 'Amina Grace');
@@ -300,11 +301,13 @@ describe('FamilyStep', () => {
   });
 
   it('tells the person calmly when someone else already has this person, without saying who', async () => {
-    const a = actions({ claim: vi.fn(async () => ({ status: 'taken' as const, message: 'Someone already has an account for this person. Ask the committee for help.' })) });
+    const a = actions({ claim: vi.fn(async () => ({ status: 'taken' as const, message: 'Someone else is already confirming this person. Choose again, or ask the committee for help.' })) });
     render3(a, 'id-david');
     await userEvent.click(await screen.findByRole('radio', { name: /Tobias D\./ }));
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText('Someone already has an account for this person. Ask the committee for help.')).toBeTruthy();
+    const message = await screen.findByText('Someone else is already confirming this person. Choose again, or ask the committee for help.');
+    expect(message).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.contains(message)).toBe(true)); // focus moves to the message
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
