@@ -85,6 +85,13 @@
       "when": 1796049218092,
       "tag": "0011_join_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796051094961,
+      "tag": "0012_family_claim",
+      "breakpoints": true
     }
   ]
 }

@@ -1,22 +1,53 @@
+import { notFound } from 'next/navigation';
+import { db } from '@/db/client';
 import { requireApplicant } from '@/modules/identity/viewer';
-import { Card } from '@/ui';
+import { familyStepView } from '@/modules/onboarding/family';
+import { listFamilies } from '@/modules/people/families';
 import { OnboardingShell } from '../../_lib/OnboardingShell';
 import { saveForLater } from '../actions';
+import { askCommitteeAction, changeNameAction, chooseFamilyAction, claimPersonAction, confirmSpouseAction, searchPeopleAction } from './actions';
+import { FamilyStep } from './FamilyStep';
+import { SpouseFamily } from './SpouseFamily';
+import { YourName } from './YourName';
 
 export const instant = false;
 export const metadata = { title: 'Your family | Weche Platform' };
 
-// TODO(Task 8): "Find your place" replaces this placeholder.
+/**
+ * Step 3. Someone invited as a spouse has nothing to choose (they join the family of the person they married), so
+ * they get the confirmation screen; everyone else picks a family and finds themselves in it. Both let the person
+ * check the name they typed at step 1.
+ */
 export default async function FamilyPage() {
   const applicant = await requireApplicant({ allow: ['draft'] });
+  const view = await familyStepView(db, applicant.request.id);
+  if (!view) notFound();
+
+  if (view.kind === 'spouse') {
+    return (
+      <OnboardingShell step="family" saveFor={{ email: applicant.email, action: saveForLater }}>
+        <YourName firstName={view.firstName} lastName={view.lastName} save={changeNameAction} />
+        <SpouseFamily familyLabel={view.familyLabel} spouseName={view.spouseName} confirm={confirmSpouseAction} />
+      </OnboardingShell>
+    );
+  }
+
+  const families = await listFamilies(db);
   return (
     <OnboardingShell step="family" saveFor={{ email: applicant.email, action: saveForLater }}>
-      <Card>
-        <div className="flex flex-col gap-sm">
-          <h1 className="text-h1 text-primary">Your family</h1>
-          <p className="text-body-l text-secondary">Your email address is confirmed. The next step, finding your place in the family, opens soon.</p>
-        </div>
-      </Card>
+      <FamilyStep
+        families={families.map((f) => ({ id: f.id, label: f.label }))}
+        initialFamilyId={view.familyId}
+        firstName={view.firstName}
+        lastName={view.lastName}
+        actions={{
+          chooseFamily: chooseFamilyAction,
+          search: searchPeopleAction,
+          claim: claimPersonAction,
+          askCommittee: askCommitteeAction,
+          changeName: changeNameAction,
+        }}
+      />
     </OnboardingShell>
   );
 }

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { account } from './identity';
 import { family, person } from './people';
 
@@ -77,6 +77,9 @@ export const membershipRequest = pgTable(
     lastName: text('last_name').notNull(),
     status: text('status').notNull().default('draft'),
     currentStep: integer('current_step').notNull().default(1),
+    /** "Ask the committee to add me" (step 3): an optional note (max 500 characters) and when it was asked. */
+    addNote: text('add_note'),
+    addRequestedAt: timestamp('add_requested_at', { withTimezone: true }),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -84,7 +87,25 @@ export const membershipRequest = pgTable(
   (t) => [
     check('membership_request_status_check', sql`${t.status} in ('draft', 'submitted', 'question', 'approved', 'rejected')`),
     check('membership_request_current_step_check', sql`${t.currentStep} between 1 and 5`),
+    check('membership_request_add_note_check', sql`char_length(${t.addNote}) <= 500`),
+    // One person is claimed by at most one open request; a rejected request frees them.
+    uniqueIndex('membership_request_open_person_unique')
+      .on(t.personId)
+      .where(sql`${t.personId} is not null and ${t.status} in ('draft', 'submitted', 'question', 'approved')`),
   ],
+);
+
+/** One row per "find yourself" search, so an applicant is limited to 30 searches in 10 minutes. */
+export const peopleSearchAttempt = pgTable(
+  'people_search_attempt',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => account.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('people_search_attempt_account_created_idx').on(t.accountId, t.createdAt)],
 );
 
 /**

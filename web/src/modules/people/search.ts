@@ -1,6 +1,6 @@
 import { and, asc, inArray, isNull, eq, or, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
-import { household, person, relationship } from '@/db/schema';
+import { household, membershipRequest, person, relationship } from '@/db/schema';
 import { shortName } from './names';
 
 /**
@@ -28,14 +28,38 @@ function label(p: NameParts): string {
   return shortName(p) + (p.diedOn ? ' (late)' : '');
 }
 
+/** The date (YYYY-MM-DD) 18 years before `now`: a person born after it is under 18. */
+export function adultCutoff(now: Date): string {
+  const d = new Date(now.getTime());
+  d.setUTCFullYear(d.getUTCFullYear() - 18);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * With `claimableFor`, only people the applicant could actually claim are listed: no dependants (they are claimed by
+ * their guardian), nobody deceased, nobody under 18, and nobody another open request already holds.
+ */
+export interface FindOptions {
+  claimableFor?: { requestId: string; now: Date };
+}
+
 /**
  * People of one family who have no account yet, whose first or last name
  * starts with `query` (case-insensitive). An empty query lists the first 10
  * by name. Gender is not recorded, so relations use the neutral "Child of".
  */
-export async function findPeople(db: Db, input: { familyId: string; query: string }): Promise<PersonMatch[]> {
+export async function findPeople(db: Db, input: { familyId: string; query: string }, options: FindOptions = {}): Promise<PersonMatch[]> {
   const term = input.query.trim();
   const conditions = [eq(person.familyId, input.familyId), isNull(person.accountId)];
+  if (options.claimableFor) {
+    const { requestId, now } = options.claimableFor;
+    conditions.push(
+      isNull(person.managedByPersonId),
+      isNull(person.diedOn),
+      or(isNull(person.bornOn), sql`${person.bornOn} <= ${adultCutoff(now)}`)!,
+      sql`not exists (select 1 from ${membershipRequest} r where r.person_id = ${person.id} and r.id <> ${requestId} and r.status in ('draft', 'submitted', 'question', 'approved'))`,
+    );
+  }
   if (term) {
     const pattern = `${escapeLike(term)}%`;
     conditions.push(
