@@ -1,0 +1,58 @@
+# Production stack for weche.afriye.co.ke. Lives on the server in ~/weche/.
+# Secrets come from ~/weche/.env (see deploy/.env.example); nothing secret is in git.
+name: weche
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: weche
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: weche
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weche -d weche"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    image: ${WEB_IMAGE:-weche-web:latest}
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://weche:${DB_PASSWORD}@db:5432/weche
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in .env}
+      APP_URL: https://weche.afriye.co.ke
+      SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM in .env}
+    ports:
+      - "127.0.0.1:3100:3000"
+    networks: [internal, default]
+
+  # One-off: docker compose run --rm tools  (migrations)
+  #          docker compose run --rm tools npm run account:create -- a@b.com member
+  tools:
+    image: ${TOOLS_IMAGE:-weche-tools:latest}
+    profiles: [tools]
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://weche:${DB_PASSWORD}@db:5432/weche
+    networks: [internal]
+
+networks:
+  internal:
+    internal: true
+
+volumes:
+  pgdata:
