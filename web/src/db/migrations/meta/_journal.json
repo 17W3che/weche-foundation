@@ -71,6 +71,13 @@
       "when": 1796037701194,
       "tag": "0009_person_import_ref",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796038392065,
+      "tag": "0010_invitation",
+      "breakpoints": true
     }
   ]
 }
