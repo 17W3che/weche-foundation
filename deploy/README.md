@@ -8,7 +8,7 @@ Server: 5.189.186.68 (shared with other projects). Folder: `~/weche`. SSH: `ssh 
 3. `docker compose up -d db`, then `docker compose run --rm tools` (migrations), then `docker compose up -d web`.
 4. Create the first accounts (a generated password is printed once):
    `docker compose run --rm tools npm run account:create -- name@example.com member,admin`
-5. The app listens on `127.0.0.1:3140`. Routing the domain to it is done in the server's shared edge proxy (see below).
+5. The app listens on `172.18.0.1:3140` (the Docker bridge the shared Caddy sits on; not public). Routing the domain to it is done in the server's shared edge proxy (see below).
 
 ## Open: routing the domain
 Ports 80 and 443 belong to another project's Caddy (`akad-edge-caddy-1`, config not readable by our user). Either its owner adds a `weche.afriye.co.ke` block that proxies to this app, or we move to a proxy both projects share.
