@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import nodemailer from 'nodemailer';
+import { createSmtpMailer, type MailTransport, type Mailer } from '@/modules/mail/mailer';
+import { emailCodeEmail } from '@/modules/mail/templates';
 
 /**
  * Delivers a second-step code to a person. No SMS or email provider is chosen
@@ -78,10 +79,7 @@ export function createFileCodeSender(file: string): CodeSender {
  * impossible in production: that combination throws, at startup (see
  * src/instrumentation.ts) and again when sign-in is first loaded.
  */
-/** The part of a mail transport we use; lets tests pass a fake. */
-export interface MailTransport {
-  sendMail(message: { from: string; to: string; subject: string; text: string }): Promise<unknown>;
-}
+export type { MailTransport } from '@/modules/mail/mailer';
 
 /**
  * Sends the code by email. The message is plain text, says the code expires in
@@ -89,33 +87,17 @@ export interface MailTransport {
  * fails closed rather than pretending a code was sent.
  */
 export function createEmailCodeSender(transport: MailTransport, from: string): CodeSender {
-  return {
-    async send(to, code) {
-      await transport.sendMail({
-        from,
-        to,
-        subject: 'Your Weche sign-in code',
-        text: [
-          `Your Weche Foundation sign-in code is ${code}.`,
-          '',
-          'It works once and expires in 10 minutes.',
-          'Nobody from Weche will ever ask you for this code. If you did not try to sign in, ignore this email.',
-        ].join('\n'),
-      });
-    },
-  };
+  return createMailerCodeSender(createSmtpMailer({ MAIL_FROM: from }, transport));
 }
 
-/** Builds an SMTP transport from SMTP_HOST, SMTP_PORT, SMTP_USER and SMTP_PASSWORD. */
-function smtpTransport(env: Record<string, string | undefined>): MailTransport {
-  const port = Number(env.SMTP_PORT ?? '587');
-  return nodemailer.createTransport({
-    host: env.SMTP_HOST,
-    port,
-    secure: port === 465,
-    requireTLS: port !== 465,
-    auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD ?? '' } : undefined,
-  });
+/** A code sender that delivers through any Mailer. */
+export function createMailerCodeSender(mailer: Mailer): CodeSender {
+  return {
+    async send(to, code) {
+      const { subject, text } = emailCodeEmail({ code });
+      await mailer.send({ to, subject, text });
+    },
+  };
 }
 
 export function chooseCodeSender(env: Record<string, string | undefined> = process.env): CodeSender {
@@ -126,7 +108,7 @@ export function chooseCodeSender(env: Record<string, string | undefined> = proce
   if (file) return createFileCodeSender(file);
   if (env.SMTP_HOST) {
     if (!env.MAIL_FROM) throw new Error('MAIL_FROM is required when SMTP_HOST is set.');
-    return createEmailCodeSender(smtpTransport(env), env.MAIL_FROM);
+    return createMailerCodeSender(createSmtpMailer(env));
   }
   return consoleCodeSender;
 }
