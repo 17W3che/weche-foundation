@@ -20,10 +20,13 @@ export const secondStepChallenge = pgTable(
     issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
     usedAt: timestamp('used_at', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
+    /** What the code is for: signing in, confirming the address while joining, or carrying on from a "finish later" link. */
+    purpose: text('purpose').notNull().default('sign_in'),
   },
   (t) => [
     index('second_step_challenge_account_id_idx').on(t.accountId),
     check('second_step_challenge_attempts_check', sql`${t.attempts} >= 0`),
+    check('second_step_challenge_purpose_check', sql`${t.purpose} in ('sign_in', 'join_email', 'resume')`),
   ],
 );
 

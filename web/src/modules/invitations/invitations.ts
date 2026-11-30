@@ -88,7 +88,7 @@ export async function createInvitation(
     const [acc] = await tx.select({ status: account.status }).from(account).where(eq(account.id, inviter.accountId));
     if (acc?.status !== 'active') return { status: 'forbidden' } as const;
     const roles = (await tx.selectDistinct({ role: roleGrant.role }).from(roleGrant).where(eq(roleGrant.accountId, inviter.accountId))).map((r) => r.role as Role);
-    if ((await membershipFor(inviter.accountId, roles)) !== 'approved') return { status: 'forbidden' } as const;
+    if ((await membershipFor(tx, inviter.accountId, roles)) !== 'approved') return { status: 'forbidden' } as const;
 
     let spouseOfPersonId: string | null = null;
     if (input.kind === 'spouse') {

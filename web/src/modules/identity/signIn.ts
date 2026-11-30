@@ -1,22 +1,27 @@
-import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { and, asc, eq, isNull, lt, sql } from 'drizzle-orm';
+import { createHash, randomBytes } from 'node:crypto';
+import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { withTransaction as defaultWithTransaction, type Tx } from '@/db/client';
 import { account, authSession, roleGrant, secondStepChallenge } from '@/db/schema';
-import type { Portal, Role } from '@/modules/access/roles';
+import type { Role } from '@/modules/access/roles';
 import { writeAudit } from '@/modules/audit/audit';
 import { MAX_EMAIL, MAX_PASSWORD } from './limits';
+import { authSecret, issueChallenge, openSession, verifyChallenge, type SessionTicket } from './challenges';
 import { chooseCodeSender, type CodeSender } from './codeSender';
-import { isCodeValid, lockStatus, recordAttempt } from './lockout';
+import { lockStatus, recordAttempt } from './lockout';
+import { OPEN_REQUEST_STATES, requestFor } from './membership';
 import { scryptHasher, type Hasher } from './password';
-import { defaultPortal } from './portal';
-import { LAST_SEEN_SLIDE_MS, rememberApplies, sessionLimits, sessionVerdict } from './sessionAge';
+import { landingFor, type Landing } from './portal';
+import { LAST_SEEN_SLIDE_MS, rememberApplies, sessionVerdict } from './sessionAge';
 
 /**
  * Password sign-in with a second step (a 6-digit code sent to the person).
  *
  * Security rules implemented here:
+ *  - Who may sign in: an active account with at least one role, or a pending applicant (account status
+ *    'pending') whose membership request is still open (draft, submitted or question) and whose email address
+ *    was already confirmed with a code (onboarding step 2 done). An applicant lands on /join (`portal: 'join'`).
  *  - No account discovery: unknown email, wrong password, disabled account and
- *    an account with no roles all return `{ status: 'failed' }`, do the same
+ *    an account that may not sign in all return `{ status: 'failed' }`, do the same
  *    password-hash work (a dummy hash for unknown emails), write the same audit
  *    reason, and are padded to a minimum duration.
  *  - Lockout: every wrong password and wrong code is recorded via
@@ -37,16 +42,10 @@ import { LAST_SEEN_SLIDE_MS, rememberApplies, sessionLimits, sessionVerdict } fr
 
 export type StartSignInResult = { status: 'second_step'; challengeId: string } | { status: 'failed' } | { status: 'locked'; until: Date };
 
-export interface SessionTicket {
-  /** Goes in the HttpOnly cookie only. Never log it or return it in a body. */
-  token: string;
-  expiresAt: Date;
-  /** True when "Keep me signed in" applies: the cookie then gets a Max-Age; otherwise it is a browser-session cookie. */
-  persistent: boolean;
-}
+export type { SessionTicket };
 
 export type FinishSignInResult =
-  | { status: 'ok'; portal: Portal; session: SessionTicket }
+  | { status: 'ok'; portal: Landing; session: SessionTicket }
   | { status: 'failed' }
   | { status: 'locked'; until: Date }
   | { status: 'expired' };
@@ -77,9 +76,8 @@ export interface SignInDeps {
 export const MIN_SIGN_IN_DURATION_MS = 300;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CODE_RE = /^\d{6}$/;
-/** Wrong codes allowed per challenge before it stops accepting any code. */
-const MAX_CHALLENGE_ATTEMPTS = 5;
+/** Account statuses whose sessions count; a pending applicant's session is only ever used on the /join pages. */
+const SESSION_STATUSES = ['active', 'pending'];
 
 export function normaliseEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -93,12 +91,6 @@ function emailDomain(email: string): string | null {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
-function hexEqual(a: string, b: string): boolean {
-  const x = Buffer.from(a, 'hex');
-  const y = Buffer.from(b, 'hex');
-  return x.length === 32 && y.length === 32 && timingSafeEqual(x, y);
-}
-
 async function rolesOf(tx: Tx, accountId: string): Promise<Role[]> {
   const rows = await tx
     .selectDistinct({ role: roleGrant.role })
@@ -106,6 +98,15 @@ async function rolesOf(tx: Tx, accountId: string): Promise<Role[]> {
     .where(eq(roleGrant.accountId, accountId))
     .orderBy(asc(roleGrant.role));
   return rows.map((r) => r.role as Role); // the role_grant CHECK constraint guarantees the values
+}
+
+/** Whether this account may sign in now: active with a role, or an applicant past the email step with an open request. */
+async function maySignIn(tx: Tx, acc: { id: string; status: string; passwordHash: string | null }, roles: readonly Role[]): Promise<boolean> {
+  if (acc.passwordHash === null) return false;
+  if (acc.status === 'active') return roles.length > 0;
+  if (acc.status !== 'pending') return false;
+  const request = await requestFor(tx, acc.id);
+  return request !== null && OPEN_REQUEST_STATES.includes(request.status) && request.currentStep >= 3;
 }
 
 export function createSignIn(deps: SignInDeps) {
@@ -117,17 +118,7 @@ export function createSignIn(deps: SignInDeps) {
   let dummy: Promise<string> | undefined;
   const dummyHash = () => (dummy ??= hasher.hash(randomBytes(16).toString('hex')));
 
-  function secret(): string {
-    const value = deps.secret ?? process.env.AUTH_SECRET;
-    if (!value || value.length < 32) throw new Error('AUTH_SECRET must be set to at least 32 characters');
-    if (process.env.NODE_ENV === 'production' && value.startsWith('dev-only')) {
-      throw new Error('AUTH_SECRET is still the development placeholder');
-    }
-    return value;
-  }
-
-  const codeHash = (challengeId: string, code: string) =>
-    createHmac('sha256', secret()).update(`second-step:${challengeId}:${code}`).digest('hex');
+  const secret = () => authSecret(deps.secret);
 
   async function startSignIn(input: { email: string; password: string; requestId?: string }): Promise<StartSignInResult> {
     const started = performance.now();
@@ -181,7 +172,7 @@ export function createSignIn(deps: SignInDeps) {
       }
 
       const roles = await rolesOf(tx, acc.id);
-      const eligible = acc.status === 'active' && acc.passwordHash !== null && roles.length > 0;
+      const eligible = await maySignIn(tx, acc, roles);
       const passwordOk = await hasher.verify(password, acc.passwordHash ?? (await dummyHash()));
       if (!eligible || !passwordOk) {
         // Ineligible accounts are not counted, so they never lock and look exactly like unknown emails.
@@ -195,13 +186,7 @@ export function createSignIn(deps: SignInDeps) {
       }
 
       // Supersede any earlier unused challenge, then issue a new one.
-      await tx
-        .update(secondStepChallenge)
-        .set({ usedAt: now })
-        .where(and(eq(secondStepChallenge.accountId, acc.id), isNull(secondStepChallenge.usedAt)));
-      const challengeId = randomUUID();
-      const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
-      await tx.insert(secondStepChallenge).values({ id: challengeId, accountId: acc.id, codeHash: codeHash(challengeId, code), issuedAt: now });
+      const { challengeId, code } = await issueChallenge(tx, { accountId: acc.id, purpose: 'sign_in', now, secret: secret() });
       await audit('auth.second_step.issued', {});
       return { status: 'second_step', challengeId, code, to: acc.email } as const;
     });
@@ -232,74 +217,38 @@ export function createSignIn(deps: SignInDeps) {
       if (!found) return unknown();
       const accountId = found.accountId;
 
-      // Same per-account serialisation as the password step; then re-read the
-      // challenge so we see any submission that committed while we waited.
-      await tx.execute(sql`SELECT id FROM account WHERE id = ${accountId} FOR UPDATE`);
-      const [ch] = await tx.select().from(secondStepChallenge).where(eq(secondStepChallenge.id, challengeId));
-
+      // Same per-account serialisation as the password step (verifyChallenge locks the account row, then re-reads the challenge).
       const audit = (action: string, detail: Record<string, unknown>) =>
         writeAudit(tx, { actorAccountId: accountId, action, subjectType: 'account', subjectId: accountId, detail, requestId });
 
-      const lock = await lockStatus(tx, accountId, now);
-      if (lock.locked) {
-        await audit('auth.second_step.failed', { reason: 'locked' });
-        return { status: 'locked', until: lock.until } as const;
-      }
-      if (ch.usedAt) {
-        await audit('auth.second_step.failed', { reason: 'used' });
-        return { status: 'failed' } as const;
-      }
-      if (!isCodeValid(ch.issuedAt, now)) {
-        // Not a guess, so not counted towards the lock.
-        await audit('auth.second_step.failed', { reason: 'expired' });
-        return { status: 'expired' } as const;
-      }
-      if (ch.attempts >= MAX_CHALLENGE_ATTEMPTS) {
-        // A challenge is dead after 5 wrong codes, even if the account lock has since expired.
-        await audit('auth.second_step.failed', { reason: 'too_many_attempts' });
-        return { status: 'failed' } as const;
-      }
+      const verdict = await verifyChallenge(tx, {
+        challengeId,
+        accountId,
+        purpose: 'sign_in',
+        code,
+        now,
+        secret: secret(),
+        audit,
+        failAction: 'auth.second_step.failed',
+      });
+      if (verdict.status === 'locked') return { status: 'locked', until: verdict.until } as const;
+      if (verdict.status === 'expired') return { status: 'expired' } as const;
+      if (verdict.status !== 'ok') return { status: 'failed' } as const;
 
-      const matches = hexEqual(ch.codeHash, codeHash(ch.id, code)) && CODE_RE.test(code);
-      if (!matches) {
-        const attempts = ch.attempts + 1;
-        await tx.update(secondStepChallenge).set({ attempts }).where(eq(secondStepChallenge.id, ch.id));
-        await recordAttempt(tx, accountId, 'second_step', false, now);
-        await audit('auth.second_step.failed', { reason: 'bad_code', attempts });
-        // The fifth wrong code starts the lock: tell the person now, not on the next try.
-        const after = await lockStatus(tx, accountId, now);
-        if (after.locked) return { status: 'locked', until: after.until } as const;
-        return { status: 'failed' } as const;
-      }
-
-      // Single use even without the row lock above: only one UPDATE can win.
-      const consumed = await tx
-        .update(secondStepChallenge)
-        .set({ usedAt: now })
-        .where(and(eq(secondStepChallenge.id, ch.id), isNull(secondStepChallenge.usedAt)))
-        .returning({ id: secondStepChallenge.id });
-      if (consumed.length === 0) {
-        await audit('auth.second_step.failed', { reason: 'used' });
-        return { status: 'failed' } as const;
-      }
-
-      // The account may have been disabled or lost its roles since the password step.
-      const [acc] = await tx.select({ status: account.status }).from(account).where(eq(account.id, accountId));
+      // The account may have been disabled, lost its roles or had its request decided since the password step.
+      const [acc] = await tx.select({ status: account.status, passwordHash: account.passwordHash }).from(account).where(eq(account.id, accountId));
       const roles = await rolesOf(tx, accountId);
-      const portal = defaultPortal(roles);
-      if (acc?.status !== 'active' || !portal) {
+      const portal = landingFor(roles);
+      if (!acc || !(await maySignIn(tx, { id: accountId, ...acc }, roles))) {
         await audit('auth.sign_in.failed', { reason: 'bad_credentials' });
         return { status: 'failed' } as const;
       }
 
-      await recordAttempt(tx, accountId, 'second_step', true, now);
-      const token = randomBytes(32).toString('base64url');
-      // "Keep me signed in" is kept only when it can apply (never for a committee-granting account).
-      const remember = rememberApplies(input.remember === true, roles);
-      const expiresAt = new Date(now.getTime() + sessionLimits(remember, roles).absoluteMs);
-      await tx.insert(authSession).values({ accountId, tokenHash: sha256(token), createdAt: now, expiresAt, lastSeenAt: now, remember });
+      // "Keep me signed in" is kept only when it can apply (never for a committee-granting account, never while applying).
+      const remember = portal !== 'join' && rememberApplies(input.remember === true, roles);
+      const session = await openSession(tx, { accountId, roles, remember, now });
       await audit('auth.sign_in.succeeded', { method: 'password_second_step', remember });
-      return { status: 'ok', portal, session: { token, expiresAt, persistent: remember } } as const;
+      return { status: 'ok', portal, session } as const;
     });
   }
 
@@ -326,7 +275,7 @@ export function createSignIn(deps: SignInDeps) {
         })
         .from(authSession)
         .innerJoin(account, eq(account.id, authSession.accountId))
-        .where(and(eq(authSession.tokenHash, sha256(token)), eq(account.status, 'active')));
+        .where(and(eq(authSession.tokenHash, sha256(token)), inArray(account.status, SESSION_STATUSES)));
       if (!row) return { status: 'none' } as const;
       // An ended session stays ended (a later role change cannot bring it back). Only an idle end is reported as expired.
       if (row.revokedAt) return { status: row.endReason === 'idle' ? 'expired' : 'none' } as const;

@@ -15,9 +15,42 @@ async function newAccount(email: string, status = 'active') {
 }
 
 describe('schema constraints', () => {
-  it('account.status accepts active and disabled only', async () => {
+  it('membership_request: one per account, one per invitation, known status, step 1 to 5', async () => {
+    const a = await newAccount('c-req-a@example.test', 'pending');
+    const b = await newAccount('c-req-b@example.test', 'pending');
+    const insert = (accountId: string, extra: { status?: string; step?: number } = {}) =>
+      t.client.unsafe(`INSERT INTO membership_request (account_id, first_name, last_name, status, current_step) VALUES ($1, 'A', 'B', $2, $3)`, [
+        accountId,
+        extra.status ?? 'draft',
+        extra.step ?? 1,
+      ]);
+    await expect(insert(a, { status: 'pending' })).rejects.toThrow(/membership_request_status_check/);
+    await expect(insert(a, { step: 0 })).rejects.toThrow(/membership_request_current_step_check/);
+    await expect(insert(a, { step: 6 })).rejects.toThrow(/membership_request_current_step_check/);
+    await insert(a, { step: 5 });
+    await expect(insert(a)).rejects.toThrow(/membership_request_account_id_unique/);
+    await insert(b, { status: 'rejected' });
+  });
+
+  it('second_step_challenge.purpose is sign_in by default and one of three values', async () => {
+    const id = await newAccount('c-purpose@example.test');
+    const rows = (await t.client.unsafe(
+      `INSERT INTO second_step_challenge (id, account_id, code_hash, issued_at) VALUES (gen_random_uuid(), $1, 'h', now()) RETURNING purpose`,
+      [id],
+    )) as unknown as { purpose: string }[];
+    expect(rows[0].purpose).toBe('sign_in');
+    for (const purpose of ['join_email', 'resume']) {
+      await t.client.unsafe(`INSERT INTO second_step_challenge (id, account_id, code_hash, issued_at, purpose) VALUES (gen_random_uuid(), $1, 'h', now(), $2)`, [id, purpose]);
+    }
+    await expect(
+      t.client.unsafe(`INSERT INTO second_step_challenge (id, account_id, code_hash, issued_at, purpose) VALUES (gen_random_uuid(), $1, 'h', now(), 'other')`, [id]),
+    ).rejects.toThrow(/second_step_challenge_purpose_check/);
+  });
+
+  it('account.status accepts active, disabled and pending only', async () => {
     await newAccount('c-active@example.test', 'active');
     await newAccount('c-disabled@example.test', 'disabled');
+    await newAccount('c-pending@example.test', 'pending');
     await expect(newAccount('c-bad@example.test', 'suspended')).rejects.toThrow(/account_status_check/);
   });
 

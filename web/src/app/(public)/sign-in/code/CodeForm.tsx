@@ -41,7 +41,7 @@ export function CodeForm() {
     const result = await postAuth('/api/auth/second-step', { challengeId, code: String(form.get('code') ?? ''), remember: challenge.remember() });
     if (result.kind === 'ok') {
       challenge.clear();
-      router.replace('/');
+      router.replace(result.body.portal === 'join' ? '/join' : '/');
       router.refresh();
       return;
     }

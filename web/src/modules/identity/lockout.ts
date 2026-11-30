@@ -26,6 +26,8 @@ interface Replay {
   lockedUntil: Date | null;
   /** Id of the attempt (the fifth failure) that began the most recent lock. */
   lockedByAttemptId: number | null;
+  /** Consecutive failures counted so far towards the next lock. */
+  failures: number;
 }
 
 /**
@@ -68,7 +70,7 @@ function replay(rows: Row[]): Replay {
       failures = 0; // the next count starts after this lock expires
     }
   }
-  return { lockedUntil, lockedByAttemptId };
+  return { lockedUntil, lockedByAttemptId, failures };
 }
 
 async function loadAttempts(tx: Tx, accountId: string): Promise<Row[]> {
@@ -132,6 +134,13 @@ export async function lockStatus(tx: Tx, accountId: string, now: Date = new Date
   const { lockedUntil } = replay(await loadAttempts(tx, accountId));
   if (lockedUntil && now < lockedUntil) return { locked: true, until: lockedUntil };
   return { locked: false };
+}
+
+/** Wrong passwords or codes still allowed before the account is paused (0 while paused). */
+export async function remainingTries(tx: Tx, accountId: string, now: Date = new Date()): Promise<number> {
+  const { lockedUntil, failures } = replay(await loadAttempts(tx, accountId));
+  if (lockedUntil && now < lockedUntil) return 0;
+  return MAX_FAILURES - failures;
 }
 
 /**

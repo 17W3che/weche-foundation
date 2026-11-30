@@ -78,6 +78,13 @@
       "when": 1796038392065,
       "tag": "0010_invitation",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796049218092,
+      "tag": "0011_join_requests",
+      "breakpoints": true
     }
   ]
 }

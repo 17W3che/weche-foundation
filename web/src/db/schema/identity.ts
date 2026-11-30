@@ -13,6 +13,7 @@ export const ROLES = [
 
 export type Role = (typeof ROLES)[number];
 
+/** `pending`: an applicant who has created an account while joining and is not approved yet (no roles). */
 export const account = pgTable(
   'account',
   {
@@ -23,7 +24,7 @@ export const account = pgTable(
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('account_status_check', sql`${t.status} in ('active', 'disabled')`)],
+  (t) => [check('account_status_check', sql`${t.status} in ('active', 'disabled', 'pending')`)],
 );
 
 export const roleGrant = pgTable(

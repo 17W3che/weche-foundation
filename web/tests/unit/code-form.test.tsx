@@ -21,6 +21,22 @@ async function submit(code = '123456') {
   await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
 }
 
+describe('CodeForm landing', () => {
+  it('goes to / for a member and to /join for an applicant', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200, { status: 'ok', portal: 'family' })));
+    const first = render(<CodeForm />);
+    await submit();
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
+    first.unmount();
+    replace.mockClear();
+    sessionStorage.setItem(KEY, '11111111-1111-4111-8111-111111111111');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200, { status: 'ok', portal: 'join' })));
+    render(<CodeForm />);
+    await submit();
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/join'));
+  });
+});
+
 describe('CodeForm challenge handling', () => {
   it('keeps the challenge after a wrong code so the person can try again', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(401, { status: 'failed', message: 'That code is not right.' })));

@@ -21,13 +21,18 @@ vi.mock('@/modules/identity/currentSession', () => ({
   },
 }));
 const membership = vi.fn();
-vi.mock('@/modules/identity/membership', () => ({ membershipFor: (...a: unknown[]) => membership(...a) }));
+const request = vi.fn();
+vi.mock('@/modules/identity/membership', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/modules/identity/membership')>()),
+  membershipFor: (...a: unknown[]) => membership(...a),
+  requestFor: (...a: unknown[]) => request(...a),
+}));
 vi.mock('@/modules/people/lookup', () => ({
   personForAccount: async () => ({ personId: 'p1', familyId: 'f1' }),
 }));
 vi.mock('@/db/client', () => ({ db: {} }));
 
-import { requireViewer } from '@/modules/identity/viewer';
+import { requireApplicant, requireViewer } from '@/modules/identity/viewer';
 
 const base = { accountId: 'a1', email: 'x@example.test', createdAt: new Date(), expiresAt: new Date() };
 
@@ -44,6 +49,7 @@ async function redirectOf(fn: () => Promise<unknown>): Promise<string | null> {
 beforeEach(() => {
   session.mockReset();
   membership.mockReset();
+  request.mockReset();
 });
 
 describe('requireViewer', () => {
@@ -56,6 +62,21 @@ describe('requireViewer', () => {
     session.mockResolvedValue('expired');
     expect(await redirectOf(() => requireViewer('family'))).toBe('/sign-in?expired=1');
     expect(await redirectOf(() => requireViewer('committee'))).toBe('/sign-in?expired=1');
+  });
+
+  it('sends an applicant with no role to /join, from either portal', async () => {
+    session.mockResolvedValue({ ...base, roles: [] });
+    for (const state of ['draft', 'submitted', 'question', 'rejected']) {
+      membership.mockResolvedValue(state);
+      expect(await redirectOf(() => requireViewer('family'))).toBe('/join');
+      expect(await redirectOf(() => requireViewer('committee'))).toBe('/join');
+    }
+  });
+
+  it('sends an account with no role and no request to /403', async () => {
+    session.mockResolvedValue({ ...base, roles: [] });
+    membership.mockResolvedValue('none');
+    expect(await redirectOf(() => requireViewer('family'))).toBe('/403');
   });
 
   it('sends people without the portal to /403', async () => {
@@ -88,5 +109,49 @@ describe('requireViewer', () => {
       familyId: 'f1',
       membership: 'approved',
     });
+  });
+});
+
+describe('requireApplicant', () => {
+  const draft = { id: 'r1', status: 'draft', currentStep: 3, invitationId: 'i1' };
+
+  it('sends signed-out people to /sign-in, and idle ones to /sign-in?expired=1', async () => {
+    session.mockResolvedValue(null);
+    expect(await redirectOf(() => requireApplicant())).toBe('/sign-in');
+    session.mockResolvedValue('expired');
+    expect(await redirectOf(() => requireApplicant())).toBe('/sign-in?expired=1');
+  });
+
+  it('sends approved people Home and people with no request to /403', async () => {
+    session.mockResolvedValue({ ...base, roles: ['member'] });
+    membership.mockResolvedValue('approved');
+    expect(await redirectOf(() => requireApplicant())).toBe('/home');
+    session.mockResolvedValue({ ...base, roles: [] });
+    membership.mockResolvedValue('none');
+    expect(await redirectOf(() => requireApplicant())).toBe('/403');
+  });
+
+  it('returns the applicant for an open request (draft, submitted, question)', async () => {
+    session.mockResolvedValue({ ...base, roles: [] });
+    for (const state of ['draft', 'submitted', 'question']) {
+      membership.mockResolvedValue(state);
+      request.mockResolvedValue({ ...draft, status: state });
+      expect(await requireApplicant()).toEqual({ accountId: 'a1', email: 'x@example.test', membership: state, request: { ...draft, status: state } });
+    }
+  });
+
+  it('lets a rejected person in only where the page allows it (the waiting page), else /join', async () => {
+    session.mockResolvedValue({ ...base, roles: [] });
+    membership.mockResolvedValue('rejected');
+    request.mockResolvedValue({ ...draft, status: 'rejected' });
+    expect(await redirectOf(() => requireApplicant())).toBe('/join');
+    expect(await redirectOf(() => requireApplicant({ allow: ['submitted', 'question', 'rejected'] }))).toBeNull();
+  });
+
+  it('sends a submitted person away from a draft-only page to /join', async () => {
+    session.mockResolvedValue({ ...base, roles: [] });
+    membership.mockResolvedValue('submitted');
+    request.mockResolvedValue({ ...draft, status: 'submitted' });
+    expect(await redirectOf(() => requireApplicant({ allow: ['draft'] }))).toBe('/join');
   });
 });

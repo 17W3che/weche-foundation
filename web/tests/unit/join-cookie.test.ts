@@ -62,3 +62,16 @@ describe('reserved words', () => {
     expect(isReservedJoinSegment('3f1c2f0e')).toBe(false);
   });
 });
+
+describe('join request cookie', () => {
+  it('round-trips the request id for 14 days and cannot be swapped with the invitation cookie', async () => {
+    const { signRequestCookie, verifyRequestCookie, REQUEST_COOKIE_MAX_AGE_MS } = await import('@/modules/invitations/joinCookie');
+    const value = signRequestCookie(ID, SECRET, NOW);
+    expect(verifyRequestCookie(value, SECRET, NOW)).toBe(ID);
+    expect(verifyRequestCookie(value, SECRET, new Date(NOW.getTime() + REQUEST_COOKIE_MAX_AGE_MS - 1000))).toBe(ID);
+    expect(verifyRequestCookie(value, SECRET, new Date(NOW.getTime() + REQUEST_COOKIE_MAX_AGE_MS + 1000))).toBeNull();
+    expect(verifyJoinCookie(value, SECRET, NOW)).toBeNull();
+    expect(verifyRequestCookie(signJoinCookie(ID, new Date(NOW.getTime() + 60_000), SECRET, NOW), SECRET, NOW)).toBeNull();
+    expect(verifyRequestCookie(value, 'another-secret-that-is-at-least-32-chars', NOW)).toBeNull();
+  });
+});
