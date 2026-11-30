@@ -300,6 +300,21 @@ describe('lookupInvitation', () => {
   });
 });
 
+describe('spouse target rules', () => {
+  it('refuses a deceased managed person, and inviteChoices hides them and other-family dependants', async () => {
+    const mailer = createMemoryMailer();
+    const inv = await inviter();
+    const late = await plainPerson('Late', { managedBy: inv.personId });
+    await q(`UPDATE person SET died_on = '2020-01-01' WHERE id = $1`, [late]);
+    const other = (await q<{ id: string }>(`SELECT id FROM family WHERE name = 'Margaret'`))[0].id;
+    const elsewhere = (await q<{ id: string }>(`INSERT INTO person (family_id, first_name, last_name, managed_by_person_id) VALUES ($1,'Far','Away',$2) RETURNING id`, [other, inv.personId]))[0].id;
+    expect(await create(mailer, { inviterPersonId: inv.personId, email: 'late@example.test', kind: 'spouse', spouseOfPersonId: late })).toEqual({ status: 'forbidden' });
+    expect(await create(mailer, { inviterPersonId: inv.personId, email: 'far@example.test', kind: 'spouse', spouseOfPersonId: elsewhere })).toEqual({ status: 'forbidden' });
+    expect(await inviteChoices(t.db, inv.personId)).toEqual({ spouseOf: [] });
+    expect(mailer.sent).toHaveLength(0);
+  });
+});
+
 describe('inviteChoices', () => {
   it('offers the spouse choice only when the inviter has a spouse record or manages someone', async () => {
     const lone = await inviter();
@@ -308,6 +323,12 @@ describe('inviteChoices', () => {
     const spouse = await plainPerson('Esther');
     await q(`INSERT INTO relationship (person_id, related_person_id, kind) VALUES ($1,$2,'spouse'), ($2,$1,'spouse')`, [married.personId, spouse]);
     expect(await inviteChoices(t.db, married.personId)).toEqual({ spouseOf: [{ personId: married.personId, label: 'My spouse' }] });
+    // CSV import stores ONE edge per couple: either side of the stored row must be offered "My spouse".
+    const a = await inviter();
+    const b = await inviter();
+    await q(`INSERT INTO relationship (person_id, related_person_id, kind) VALUES ($1,$2,'spouse')`, [a.personId, b.personId]);
+    expect(await inviteChoices(t.db, a.personId)).toEqual({ spouseOf: [{ personId: a.personId, label: 'My spouse' }] });
+    expect(await inviteChoices(t.db, b.personId)).toEqual({ spouseOf: [{ personId: b.personId, label: 'My spouse' }] });
     const guardian = await inviter();
     const kid = await plainPerson('Tiana', { managedBy: guardian.personId });
     expect(await inviteChoices(t.db, guardian.personId)).toEqual({ spouseOf: [{ personId: kid, label: 'Spouse of Tiana W.' }] });

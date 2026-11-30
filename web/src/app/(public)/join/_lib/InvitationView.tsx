@@ -23,7 +23,7 @@ export function InvitationView({ view, action }: { view: View; action: () => voi
         </h1>
         <p className="text-body-l text-secondary">
           {spouse
-            ? `As ${view.spouseOfFirstName ?? view.inviterName}’s spouse you join ${view.familyLabel}. You will see your household, pay contributions and vote.`
+            ? `As ${view.spouseOfFirstName ?? view.inviterName}’s spouse you join the ${view.familyLabel}. You will see your household, pay contributions and vote.`
             : 'Join the Weche family platform to see your household, pay contributions and take part in elections.'}
         </p>
         <dl className="flex flex-col gap-md">

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, count, eq, gt } from 'drizzle-orm';
+import { and, asc, count, eq, gt, isNull, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from '@/db/client';
 import { account, family, household, invitation, person, relationship, roleGrant } from '@/db/schema';
@@ -98,7 +98,7 @@ export async function createInvitation(
         const [managed] = await tx
           .select({ id: person.id })
           .from(person)
-          .where(and(eq(person.id, spouseOfInput as string), eq(person.managedByPersonId, inviter.id), eq(person.familyId, inviter.familyId)));
+          .where(and(eq(person.id, spouseOfInput as string), eq(person.managedByPersonId, inviter.id), eq(person.familyId, inviter.familyId), isNull(person.diedOn)));
         if (!managed) return { status: 'forbidden' } as const;
         spouseOfPersonId = managed.id;
       }
@@ -240,13 +240,15 @@ export async function inviteChoices(db: Db, personId: string): Promise<InviteCho
   const [married] = await db
     .select({ id: relationship.id })
     .from(relationship)
-    .where(and(eq(relationship.kind, 'spouse'), eq(relationship.personId, personId)))
+    .where(and(eq(relationship.kind, 'spouse'), or(eq(relationship.personId, personId), eq(relationship.relatedPersonId, personId))))
     .limit(1);
   if (married) spouseOf.push({ personId, label: 'My spouse' });
+  const [self] = await db.select({ familyId: person.familyId }).from(person).where(eq(person.id, personId));
+  if (!self) return { spouseOf };
   const managed = await db
     .select({ id: person.id, firstName: person.firstName, lastName: person.lastName })
     .from(person)
-    .where(eq(person.managedByPersonId, personId))
+    .where(and(eq(person.managedByPersonId, personId), eq(person.familyId, self.familyId), isNull(person.diedOn)))
     .orderBy(asc(person.firstName), asc(person.id));
   for (const m of managed) spouseOf.push({ personId: m.id, label: `Spouse of ${shortName(m)}` });
   return { spouseOf };

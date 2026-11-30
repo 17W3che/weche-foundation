@@ -46,7 +46,7 @@ describe('InvitationView', () => {
   it('spouse variant: "join his family" wording, Joining as row, spouse sentence', async () => {
     const { container } = render(<InvitationView view={spouse} action={vi.fn()} />);
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Daniel W. has invited you to join their family');
-    expect(container.textContent).toContain('As Daniel’s spouse you join Margaret family. You will see your household, pay contributions and vote.');
+    expect(container.textContent).toContain('As Daniel’s spouse you join the Margaret family. You will see your household, pay contributions and vote.');
     const labels = [...container.querySelectorAll('dt')].map((dt) => dt.textContent);
     expect(labels).toEqual(['Invited by', 'Joining as', 'Sent to', 'Valid until']);
     expect(container.querySelectorAll('dt')[1].nextElementSibling?.textContent).toBe('Spouse of Daniel W. · Margaret family');

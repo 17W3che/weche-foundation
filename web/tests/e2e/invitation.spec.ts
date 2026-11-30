@@ -38,15 +38,20 @@ async function seedInvitation(opts: { status?: string; expiresInDays?: number; s
   return token;
 }
 
-test.beforeEach(async () => {
-  await resetAuthState();
-  await cleanInvitations();
-});
-test.afterAll(async () => {
-  await cleanInvitations();
+async function unlinkInviter() {
   await withE2eSql(async (sql) => {
     await sql`UPDATE person SET account_id = NULL WHERE import_ref = ${INVITER_REF}`;
   });
+}
+
+test.beforeEach(async () => {
+  await resetAuthState();
+  await unlinkInviter(); // a killed earlier run cannot leave the person linked
+  await cleanInvitations();
+});
+test.afterEach(async () => {
+  await cleanInvitations();
+  await unlinkInviter();
 });
 
 test('a valid invitation shows the card with a masked address and starts joining', async ({ page, context }) => {
@@ -100,7 +105,6 @@ test('expired, used, revoked and unknown links all show the same expired page', 
 
 test('a member sends an invitation; an existing address gets the same answer and no email', async ({ page }) => {
   await withE2eSql(async (sql) => {
-    await sql`UPDATE person SET account_id = NULL WHERE account_id = (SELECT id FROM account WHERE email = 'member@example.test')`;
     await sql`UPDATE person SET account_id = (SELECT id FROM account WHERE email = 'member@example.test') WHERE import_ref = ${INVITER_REF}`;
   });
   await signInAs(page, 'member@example.test');

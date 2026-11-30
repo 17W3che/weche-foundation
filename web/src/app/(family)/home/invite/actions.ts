@@ -37,7 +37,7 @@ export async function sendInvitation(_previous: InviteState, formData: FormData)
   const choice = String(formData.get('kind') ?? 'family');
   if (email.length > MAX_EMAIL) return { status: 'error', message: MESSAGES.invalid };
   const spouse = choice.startsWith('spouse:') ? choice.slice('spouse:'.length) : null;
-  if (choice !== 'family' && spouse === null) return { status: 'error', message: MESSAGES.unsupported };
+  if ((choice !== 'family' && spouse === null) || spouse === '') return { status: 'error', message: MESSAGES.unsupported };
 
   const result = await createInvitation(
     db,
