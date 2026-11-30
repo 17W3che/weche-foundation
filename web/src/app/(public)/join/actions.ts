@@ -21,6 +21,5 @@ export async function startJoin(token: string): Promise<void> {
     path: '/',
     expires: joinCookieExpiresAt(found.expiresAt, now),
   });
-  // TODO(Task 7): /join/account (create your account) is built in Task 7; until then this lands on a 404.
   redirect('/join/account');
 }

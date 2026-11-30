@@ -7,12 +7,12 @@ export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'aria-inval
   error?: string;
 };
 
-export function Input({ label, hint, error, type = 'text', id, className = '', ...rest }: InputProps) {
+export function Input({ label, hint, error, type = 'text', id, className = '', 'aria-describedby': extraDescribedBy, ...rest }: InputProps) {
   const autoId = useId();
   const inputId = id ?? autoId;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ');
+  const describedBy = [hint ? hintId : null, error ? errorId : null, extraDescribedBy ?? null].filter(Boolean).join(' ');
 
   return (
     <div className="flex flex-col gap-xs">

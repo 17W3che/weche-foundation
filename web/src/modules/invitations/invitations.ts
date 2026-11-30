@@ -253,3 +253,11 @@ export async function inviteChoices(db: Db, personId: string): Promise<InviteCho
   for (const m of managed) spouseOf.push({ personId: m.id, label: `Spouse of ${shortName(m)}` });
   return { spouseOf };
 }
+
+/** Whether invitation `id` can still be used to create an account (pending and not expired). */
+export async function invitationIsOpen(db: Db, id: string, options: { now?: () => Date } = {}): Promise<boolean> {
+  if (!UUID.test(String(id ?? ''))) return false;
+  const [row] = await db.select({ status: invitation.status, expiresAt: invitation.expiresAt }).from(invitation).where(eq(invitation.id, id));
+  if (!row || row.status !== 'pending') return false;
+  return row.expiresAt.getTime() > (options.now ?? (() => new Date()))().getTime();
+}
