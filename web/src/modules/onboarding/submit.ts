@@ -3,6 +3,8 @@ import type { Db, Tx } from '@/db/client';
 import { invitation, membershipMessage, membershipRequest } from '@/db/schema';
 import { writeAudit } from '@/modules/audit/audit';
 import type { Mailer } from '@/modules/mail/mailer';
+import { membershipSubmittedEmail } from '@/modules/mail/templates';
+import { committeeAddresses } from './decisions';
 import { assertPersonStillClaimable } from './family';
 
 /**
@@ -12,8 +14,9 @@ import { assertPersonStillClaimable } from './family';
  *    family and says who the person is (a chosen person, an "add me" request or a spouse invitation) is sent. The
  *    person is checked again inside the same transaction (`assertPersonStillClaimable`): if someone else holds them
  *    now, the choice is cleared and the applicant goes back to step 3 (`taken`). A second call, from a double click
- *    or another tab, finds the request no longer a draft (`not_draft`) and changes nothing. Nobody is emailed here:
- *    the applicant knows, and the committee notice is decided with the committee screens.
+ *    or another tab, finds the request no longer a draft (`not_draft`) and changes nothing. After the commit, every
+ *    active committee account (at most 20) gets a short notice with a link to the committee portal and no personal
+ *    data; a failed notice is logged by error class only and never fails the submit.
  *  - `replyToQuestion`: only while the committee has a question open (status 'question'); stores the reply and puts
  *    the request back with the committee ('submitted').
  *  - `latestQuestion` and `listMessages`: text for the applicant's waiting page and the committee screens.
@@ -25,7 +28,14 @@ export const MAX_REPLY = 2000;
 export interface SubmitOptions {
   now?: () => Date;
   requestId?: string;
+  /** Receives the committee notice so the response does not wait for it. Without it the notice is awaited. */
+  defer?: (sending: Promise<void>) => void;
+  /** Base of the link in the committee notice; defaults to COMMITTEE_ORIGIN, then APP_URL. */
+  committeeUrl?: string;
 }
+
+/** At most this many committee members are emailed about one new request. */
+export const MAX_COMMITTEE_NOTICES = 20;
 const clockOf = (options: SubmitOptions) => (options.now ?? (() => new Date()))();
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,8 +84,38 @@ async function blockTaken(tx: Tx, request: { id: string; accountId: string }, op
   });
 }
 
-// `_mailer` is part of the interface so that notices can be added here without changing callers (none are sent yet).
-export async function submitRequest(db: Db, _mailer: Mailer, input: { requestId: string }, options: SubmitOptions = {}): Promise<SubmitResult> {
+/** Emails the committee that a request is waiting. Never throws. */
+function notifyCommittee(db: Db, mailer: Mailer, options: SubmitOptions): Promise<void> {
+  const sending = (async () => {
+    try {
+      const base = (options.committeeUrl ?? process.env.COMMITTEE_ORIGIN ?? process.env.APP_URL ?? '').replace(/\/+$/, '');
+      if (!base) throw new Error('COMMITTEE_ORIGIN or APP_URL must be set so the committee link can be built');
+      const message = membershipSubmittedEmail({ link: `${base}/overview/requests` });
+      for (const to of await committeeAddresses(db, MAX_COMMITTEE_NOTICES)) {
+        try {
+          await mailer.send({ to, ...message });
+        } catch (error) {
+          console.error('committee notice email failed:', error instanceof Error ? error.name : 'unknown');
+        }
+      }
+    } catch (error) {
+      console.error('committee notice failed:', error instanceof Error ? error.name : 'unknown');
+    }
+  })();
+  if (options.defer) {
+    options.defer(sending);
+    return Promise.resolve();
+  }
+  return sending;
+}
+
+export async function submitRequest(db: Db, mailer: Mailer, input: { requestId: string }, options: SubmitOptions = {}): Promise<SubmitResult> {
+  const result = await submitInTransaction(db, input, options);
+  if (result.status === 'ok') await notifyCommittee(db, mailer, options);
+  return result;
+}
+
+async function submitInTransaction(db: Db, input: { requestId: string }, options: SubmitOptions): Promise<SubmitResult> {
   const now = clockOf(options);
   try {
     return await db.transaction(async (tx): Promise<SubmitResult> => {

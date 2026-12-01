@@ -8,6 +8,7 @@ import {
   inviteEmail,
   membershipDecisionEmail,
   membershipQuestionEmail,
+  membershipSubmittedEmail,
   resetEmail,
   resumeEmail,
 } from '@/modules/mail/templates';
@@ -32,6 +33,8 @@ describe('templates', () => {
     question: membershipQuestionEmail({ link }),
     approved: membershipDecisionEmail({ approved: true, link }),
     declined: membershipDecisionEmail({ approved: false, link }),
+    declinedWithReason: membershipDecisionEmail({ approved: false, reason: 'We could not match you to a family member.' }),
+    submitted: membershipSubmittedEmail({ link }),
     code: emailCodeEmail({ code: '482913' }),
     onboardingCode: emailCodeEmail({ code: '482913', purpose: 'onboarding' }),
   };
@@ -43,6 +46,8 @@ describe('templates', () => {
     expect(all.question.subject).toBe('The Weche committee has a question for you');
     expect(all.approved.subject).toBe('Welcome to Weche');
     expect(all.declined.subject).toBe('About your Weche membership request');
+    expect(all.declinedWithReason.subject).toBe('About your Weche membership request');
+    expect(all.submitted.subject).toBe('A new Weche membership request is waiting');
     expect(all.code.subject).toBe('Your Weche sign-in code');
     expect(all.onboardingCode.subject).toBe('Confirm your email for Weche');
   });
@@ -58,10 +63,17 @@ describe('templates', () => {
     expect(all.question.text).toContain(link);
     expect(all.approved.text).toContain(link);
     expect(all.declined.text).toContain(link);
+    expect(all.submitted.text).toContain(`A new membership request is waiting for the committee. Open it in the committee portal: ${link}`);
     expect(all.code.text).toContain('482913');
     expect(all.code.text).toMatch(/10 minutes/);
     expect(all.onboardingCode.text).toContain('482913');
     expect(all.onboardingCode.text).toMatch(/10 minutes/);
+  });
+
+  it('a refusal carries the committee reason and needs no link (a refused applicant cannot sign in)', () => {
+    expect(all.declinedWithReason.text).toContain('We could not match you to a family member.');
+    expect(all.declinedWithReason.text).not.toMatch(/https?:/);
+    expect(all.declinedWithReason.text).toContain('committee secretary');
   });
 
   it('ends with the sign-off and never puts a password in an email', () => {

@@ -68,18 +68,27 @@ export function membershipQuestionEmail(input: { link: string }): Message {
   ]);
 }
 
-export function membershipDecisionEmail(input: { approved: boolean; link: string }): Message {
-  return input.approved
-    ? compose('Welcome to Weche', [
-        'The committee has approved your membership request. Welcome.',
-        '',
-        'Sign in here:',
-        input.link,
-      ])
-    : compose('About your Weche membership request', [
-        'The committee has looked at your membership request and has not approved it.',
-        '',
-        'You can read more here:',
-        input.link,
-      ]);
+/**
+ * The committee's decision. An approval links to sign-in. A refusal carries the committee's reason (written for the
+ * applicant) and needs no link: a refused applicant cannot sign in.
+ */
+export function membershipDecisionEmail(input: { approved: boolean; link?: string; reason?: string }): Message {
+  if (input.approved) {
+    return compose('Welcome to Weche', ['The committee has approved your membership request. Welcome.', '', 'Sign in here:', input.link ?? '']);
+  }
+  const reason = input.reason?.trim();
+  return compose('About your Weche membership request', [
+    'The committee has looked at your membership request and has not approved it.',
+    ...(reason ? ['', 'The committee wrote:', reason] : []),
+    ...(input.link ? ['', 'You can read more here:', input.link] : []),
+    '',
+    'If you have questions, please contact the committee secretary.',
+  ]);
+}
+
+/** To committee members when a request is sent. No applicant name or other personal data. */
+export function membershipSubmittedEmail(input: { link: string }): Message {
+  return compose('A new Weche membership request is waiting', [
+    `A new membership request is waiting for the committee. Open it in the committee portal: ${input.link}`,
+  ]);
 }

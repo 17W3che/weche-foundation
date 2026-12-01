@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { account } from './identity';
 import { family, person } from './people';
 
@@ -84,6 +84,8 @@ export const membershipRequest = pgTable(
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     /** Shown to the applicant when the request is rejected (max 500 characters). */
     rejectedReason: text('rejected_reason'),
+    /** When the approved member first saw the welcome page (Onboarding 7); it is shown once. */
+    welcomeSeenAt: timestamp('welcome_seen_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -204,5 +206,30 @@ export const membershipMessage = pgTable(
     check('membership_message_kind_check', sql`${t.kind} in ('question', 'reply')`),
     check('membership_message_body_check', sql`char_length(${t.body}) between 1 and 2000`),
     index('membership_message_request_created_idx').on(t.requestId, t.createdAt),
+  ],
+);
+
+/**
+ * One committee member's decision on a membership request. A member decides at most once per request (unique). Two
+ * distinct 'approve' rows approve the request; one 'reject' (its note is the reason shown to the applicant) rejects it.
+ */
+export const membershipDecision = pgTable(
+  'membership_decision',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => membershipRequest.id, { onDelete: 'cascade' }),
+    committeeAccountId: uuid('committee_account_id')
+      .notNull()
+      .references(() => account.id),
+    decision: text('decision').notNull(),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('membership_decision_decision_check', sql`${t.decision} in ('approve', 'reject')`),
+    check('membership_decision_note_check', sql`char_length(${t.note}) <= 500`),
+    unique('membership_decision_request_member_unique').on(t.requestId, t.committeeAccountId),
   ],
 );
