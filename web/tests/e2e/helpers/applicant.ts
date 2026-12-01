@@ -65,14 +65,28 @@ export async function signUpApplicant(page: Page, email: string, options: { spou
   await expect(page).toHaveURL(/\/join\/family$/);
 }
 
-/** Forgets the applicants of one spec: frees claimed people, drops their invitations, disables pending accounts. */
+/**
+ * Forgets the applicants of one spec: frees claimed people, deletes the people an approval or the committee created
+ * for them (spouse, "add me", dependants: all without an import ref), drops their invitations and roles, and disables
+ * their accounts.
+ */
 export async function cleanUpApplicants(prefix: string): Promise<void> {
   await withE2eSql(async (sql) => {
     const mine = sql`SELECT id FROM account WHERE email LIKE ${`${prefix}%`}`;
+    const linked = sql`SELECT id FROM person WHERE account_id IN (${mine}) UNION SELECT person_id FROM membership_request WHERE account_id IN (${mine}) AND person_id IS NOT NULL`;
+    const made = await sql<{ id: string }[]>`
+      SELECT id FROM person WHERE import_ref IS NULL AND (id IN (${linked}) OR managed_by_person_id IN (${linked}))`;
     await sql`UPDATE membership_request SET person_id = NULL WHERE account_id IN (${mine})`;
+    await sql`UPDATE person SET account_id = NULL WHERE account_id IN (${mine})`;
+    const ids = made.map((r) => r.id);
+    if (ids.length > 0) {
+      await sql`DELETE FROM relationship WHERE person_id IN ${sql(ids)} OR related_person_id IN ${sql(ids)}`;
+      await sql`DELETE FROM person WHERE id IN ${sql(ids)}`;
+    }
     const ours = sql`SELECT id FROM invitation WHERE email LIKE ${`${prefix}%`}`;
     await sql`UPDATE membership_request SET invitation_id = NULL WHERE invitation_id IN (${ours})`;
     await sql`DELETE FROM invitation WHERE id IN (${ours})`;
-    await sql`UPDATE account SET status = 'disabled' WHERE email LIKE ${`${prefix}%`} AND status = 'pending'`;
+    await sql`DELETE FROM role_grant WHERE account_id IN (${mine})`;
+    await sql`UPDATE account SET status = 'disabled' WHERE email LIKE ${`${prefix}%`} AND status IN ('pending', 'active')`;
   });
 }

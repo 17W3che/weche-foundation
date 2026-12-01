@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { db } from '@/db/client';
 import { canOpen, type Portal, type Role } from '@/modules/access/roles';
+import { welcomeState } from '@/modules/onboarding/decisions';
 import { personForAccount } from '@/modules/people/lookup';
 import { currentSession, currentSessionRead } from './currentSession';
 import { membershipFor, OPEN_REQUEST_STATES, requestFor, type Membership, type RequestFacts } from './membership';
@@ -74,10 +75,36 @@ export async function requireApplicant(options: { allow?: readonly Membership[] 
   if (read.status !== 'active') redirect('/sign-in');
   const session = read.session;
   const membership = await membershipFor(db, session.accountId, session.roles);
-  if (membership === 'approved') redirect('/home');
+  // A member approved moments ago sees the one-time welcome first; afterwards Home.
+  if (membership === 'approved') redirect((await welcomeState(db, session.accountId)).status === 'pending' ? '/join/welcome' : '/home');
   if (membership === 'none') redirect('/403');
   if (!allow.includes(membership)) redirect('/join');
   const request = await requestFor(db, session.accountId);
   if (!request) redirect('/403');
   return { accountId: session.accountId, email: session.email, membership, request };
+}
+
+/**
+ * The guard for /join/welcome (Onboarding 7): a signed-in member (a role that opens the Family portal) whose own
+ * request was approved and whose welcome has not been shown yet (or was first shown minutes ago). Already shown, or no request (e.g. a seeded or
+ * imported member) -> /home; not approved yet -> /join. Never redirects back to itself, and /home never comes here.
+ */
+export async function requireNewMember(): Promise<{ accountId: string; firstName: string }> {
+  const read = await currentSessionRead();
+  if (read.status === 'expired') redirect('/sign-in?expired=1');
+  if (read.status !== 'active') redirect('/sign-in');
+  const session = read.session;
+  if (!canOpen(session.roles, 'family')) redirect('/join');
+  const welcome = await welcomeState(db, session.accountId);
+  if (welcome.status === 'not_approved') redirect('/join');
+  // 'recent': the page may render again for the same visit (a redirect target, a refresh); it stays open for a few minutes.
+  if (welcome.status !== 'pending' && welcome.status !== 'recent') redirect('/home');
+  return { accountId: session.accountId, firstName: welcome.firstName };
+}
+
+/** Where the "/" landing sends a signed-in person: the one-time welcome right after approval, otherwise Home. */
+export async function landingPath(): Promise<'/home' | '/join/welcome'> {
+  const session = await currentSession();
+  if (!session || !canOpen(session.roles, 'family')) return '/home';
+  return (await welcomeState(db, session.accountId)).status === 'pending' ? '/join/welcome' : '/home';
 }

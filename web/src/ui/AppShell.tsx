@@ -22,7 +22,10 @@ interface NavItem {
 // Only pages that exist. More items arrive with later sprints.
 const NAV: Record<ShellPortal, NavItem[]> = {
   family: [{ key: 'home', label: 'Home', href: '/home' }],
-  committee: [{ key: 'overview', label: 'Overview', href: '/overview' }],
+  committee: [
+    { key: 'overview', label: 'Overview', href: '/overview' },
+    { key: 'requests', label: 'Membership requests', href: '/overview/requests' },
+  ],
 };
 
 const PORTAL_LABEL: Record<ShellPortal, string> = { family: 'Family portal', committee: 'Committee portal' };

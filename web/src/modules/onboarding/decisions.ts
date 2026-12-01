@@ -422,10 +422,22 @@ export async function addPersonForRequest(
 
 // ---------------------------------------------------------------------------------------------- welcome (Onboarding 7)
 
-export type WelcomeState = { status: 'pending'; firstName: string } | { status: 'seen' } | { status: 'not_approved' } | { status: 'none' };
+/** After the welcome is first shown, the page itself still opens for this long (a second render of the same visit). */
+export const WELCOME_GRACE_MS = 10 * 60_000;
 
-/** Whether this account's approved request still has its one-time welcome to show. */
-export async function welcomeState(db: Db | Tx, accountId: string): Promise<WelcomeState> {
+export type WelcomeState =
+  | { status: 'pending'; firstName: string }
+  | { status: 'recent'; firstName: string }
+  | { status: 'seen' }
+  | { status: 'not_approved' }
+  | { status: 'none' };
+
+/**
+ * Whether this account's approved request still has its one-time welcome to show. Only 'pending' sends anyone to the
+ * welcome page; 'recent' (first shown less than 10 minutes ago) only keeps the page itself open, because the server can
+ * render it more than once for one visit (the redirect target, a refresh).
+ */
+export async function welcomeState(db: Db | Tx, accountId: string, options: { now?: () => Date } = {}): Promise<WelcomeState> {
   if (!UUID.test(String(accountId ?? ''))) return { status: 'none' };
   const [row] = await db
     .select({ status: membershipRequest.status, firstName: membershipRequest.firstName, seenAt: membershipRequest.welcomeSeenAt })
@@ -433,7 +445,9 @@ export async function welcomeState(db: Db | Tx, accountId: string): Promise<Welc
     .where(eq(membershipRequest.accountId, accountId));
   if (!row) return { status: 'none' };
   if (row.status !== 'approved') return { status: 'not_approved' };
-  return row.seenAt ? { status: 'seen' } : { status: 'pending', firstName: row.firstName };
+  if (!row.seenAt) return { status: 'pending', firstName: row.firstName };
+  const now = (options.now ?? (() => new Date()))();
+  return now.getTime() - row.seenAt.getTime() < WELCOME_GRACE_MS ? { status: 'recent', firstName: row.firstName } : { status: 'seen' };
 }
 
 /** Marks the welcome as shown. True only for the call that marked it. */

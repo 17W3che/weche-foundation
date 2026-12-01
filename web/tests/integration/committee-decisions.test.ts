@@ -374,7 +374,10 @@ describe('welcome', () => {
     expect(await welcomeState(t.db, a.accountId)).toEqual({ status: 'pending', firstName: 'Amina' });
     expect(await markWelcomeSeen(t.db, a.accountId, opts())).toBe(true);
     expect(await markWelcomeSeen(t.db, a.accountId, opts())).toBe(false);
-    expect(await welcomeState(t.db, a.accountId)).toEqual({ status: 'seen' });
+    expect(await auditFor(a.requestId, 'onboarding.welcome_seen')).toHaveLength(1);
+    // The page may render again for the same visit: still open for a few minutes, never sent there again.
+    expect(await welcomeState(t.db, a.accountId, { now: () => new Date(NOW.getTime() + 60_000) })).toEqual({ status: 'recent', firstName: 'Amina' });
+    expect(await welcomeState(t.db, a.accountId, { now: () => new Date(NOW.getTime() + 11 * 60_000) })).toEqual({ status: 'seen' });
     expect(await welcomeState(t.db, memberOnly)).toEqual({ status: 'none' });
   });
 });

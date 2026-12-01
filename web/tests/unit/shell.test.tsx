@@ -93,4 +93,26 @@ describe('AppShell', () => {
     expect(container.querySelector('[data-portal="committee"]')).not.toBeNull();
     expect(container.querySelector('[data-sidebar]')).not.toBeNull();
   });
+
+  it('committee portal lists Overview and Membership requests, and marks the page being shown', () => {
+    const { unmount } = render(
+      <AppShell portal="committee" active="requests" canOpenOtherPortal={false}>
+        <p>x</p>
+      </AppShell>,
+    );
+    const nav = screen.getByRole('navigation', { name: 'Committee portal' });
+    const requests = within(nav).getByRole('link', { name: 'Membership requests' });
+    expect(requests.getAttribute('href')).toBe('/overview/requests');
+    expect(requests.getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBeNull();
+    unmount();
+    render(
+      <AppShell portal="committee" active="overview" canOpenOtherPortal={false}>
+        <p>x</p>
+      </AppShell>,
+    );
+    const again = screen.getByRole('navigation', { name: 'Committee portal' });
+    expect(within(again).getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBe('page');
+    expect(within(again).getByRole('link', { name: 'Membership requests' }).getAttribute('aria-current')).toBeNull();
+  });
 });

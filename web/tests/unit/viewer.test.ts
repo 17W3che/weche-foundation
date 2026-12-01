@@ -31,8 +31,10 @@ vi.mock('@/modules/people/lookup', () => ({
   personForAccount: async () => ({ personId: 'p1', familyId: 'f1' }),
 }));
 vi.mock('@/db/client', () => ({ db: {} }));
+const welcome = vi.fn();
+vi.mock('@/modules/onboarding/decisions', () => ({ welcomeState: (...a: unknown[]) => welcome(...a) }));
 
-import { requireApplicant, requireViewer } from '@/modules/identity/viewer';
+import { requireApplicant, requireNewMember, requireViewer } from '@/modules/identity/viewer';
 
 const base = { accountId: 'a1', email: 'x@example.test', createdAt: new Date(), expiresAt: new Date() };
 
@@ -50,6 +52,8 @@ beforeEach(() => {
   session.mockReset();
   membership.mockReset();
   request.mockReset();
+  welcome.mockReset();
+  welcome.mockResolvedValue({ status: 'none' });
 });
 
 describe('requireViewer', () => {
@@ -153,5 +157,38 @@ describe('requireApplicant', () => {
     membership.mockResolvedValue('submitted');
     request.mockResolvedValue({ ...draft, status: 'submitted' });
     expect(await redirectOf(() => requireApplicant({ allow: ['draft'] }))).toBe('/join');
+  });
+});
+
+describe('the one-time welcome', () => {
+  it('requireApplicant sends a member approved moments ago to /join/welcome, and Home once it was seen', async () => {
+    session.mockResolvedValue({ ...base, roles: ['member'] });
+    membership.mockResolvedValue('approved');
+    welcome.mockResolvedValue({ status: 'pending', firstName: 'Amina' });
+    expect(await redirectOf(() => requireApplicant())).toBe('/join/welcome');
+    welcome.mockResolvedValue({ status: 'seen' });
+    expect(await redirectOf(() => requireApplicant())).toBe('/home');
+    welcome.mockResolvedValue({ status: 'recent', firstName: 'Amina' });
+    expect(await redirectOf(() => requireApplicant())).toBe('/home');
+  });
+
+  it('requireNewMember lets in only a member whose welcome is pending', async () => {
+    session.mockResolvedValue(null);
+    expect(await redirectOf(() => requireNewMember())).toBe('/sign-in');
+    session.mockResolvedValue('expired');
+    expect(await redirectOf(() => requireNewMember())).toBe('/sign-in?expired=1');
+    session.mockResolvedValue({ ...base, roles: [] });
+    expect(await redirectOf(() => requireNewMember())).toBe('/join');
+    session.mockResolvedValue({ ...base, roles: ['member'] });
+    welcome.mockResolvedValue({ status: 'seen' });
+    expect(await redirectOf(() => requireNewMember())).toBe('/home');
+    welcome.mockResolvedValue({ status: 'none' });
+    expect(await redirectOf(() => requireNewMember())).toBe('/home');
+    welcome.mockResolvedValue({ status: 'not_approved' });
+    expect(await redirectOf(() => requireNewMember())).toBe('/join');
+    welcome.mockResolvedValue({ status: 'pending', firstName: 'Amina' });
+    expect(await requireNewMember()).toEqual({ accountId: 'a1', firstName: 'Amina' });
+    welcome.mockResolvedValue({ status: 'recent', firstName: 'Amina' });
+    expect(await requireNewMember()).toEqual({ accountId: 'a1', firstName: 'Amina' });
   });
 });
