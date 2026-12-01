@@ -214,6 +214,10 @@ Sprint 1 decisions:
 - Plan drift that needs your acceptance: (i) the second step is hand-built (section 14 said not to) because better-auth could not join our transaction, stores OTPs in plain text and duplicated lockout, so a security review of the sign-in code is recommended before launch; (ii) recovery codes, 30-day trusted devices and rate limits are not implemented in Sprint 1 (follow-ups); (iii) additions beyond the plan: `auth.second_step.issued` and `auth.signed_out` audit actions, `auth_attempt`/`second_step_challenge`/`auth_session` tables, PortalGate/PortalScope.
 - Product decisions pending: lock-out policy (five wrong passwords reveal "locked" and lock the owner out for 15 minutes), SMS and email providers, password reset flow, and the Overline text size (12px vs the 13px minimum in the design system).
 
+**Sprint 2: complete.** Families, households, people and relationships (CSV import for the 15 families), password reset, sliding sessions, invitations, and onboarding end to end. Details, rulings, production settings and follow-ups: [docs/engineering/sprint-2-notes.md](engineering/sprint-2-notes.md). The whole-tree view is not built yet (moves to sprint 3).
+
+**Sprint 3: largely done ahead of time** by sprint 2: onboarding end to end (family dropdown, find yourself, household, preferences), membership requests and email notifications to the applicant and the committee (exit check "a new member joins and waits for approval" passes). Also from sprint 4: committee approvals (two members must agree, reject with a reason, ask a question, add the person for "add me" requests) and the one-time welcome. Remaining for sprint 3: the whole-tree view, consent ticks, and testing with older members.
+
 Pilot starts at the end of week 10, with one friendly family, and runs while sprint 6 hardens.
 
 ### After R1 (estimates, low confidence until the stack and team are fixed)
