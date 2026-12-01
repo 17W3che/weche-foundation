@@ -48,9 +48,11 @@ export interface FindOptions {
  * starts with `query` (case-insensitive). An empty query lists the first 10
  * by name. Gender is not recorded, so relations use the neutral "Child of".
  */
-export async function findPeople(db: Db, input: { familyId: string; query: string }, options: FindOptions = {}): Promise<PersonMatch[]> {
+export async function findPeople(db: Db, input: { familyId: string; query: string; personId?: string }, options: FindOptions = {}): Promise<PersonMatch[]> {
   const term = input.query.trim();
   const conditions = [eq(person.familyId, input.familyId), isNull(person.accountId)];
+  // One known person (the review step shows the person an applicant picked).
+  if (input.personId) conditions.push(eq(person.id, input.personId));
   if (options.claimableFor) {
     const { requestId, now } = options.claimableFor;
     conditions.push(

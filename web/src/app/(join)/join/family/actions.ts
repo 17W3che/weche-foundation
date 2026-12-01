@@ -5,6 +5,7 @@ import { db } from '@/db/client';
 import { joinPathFor } from '@/modules/identity/membership';
 import { requireApplicant } from '@/modules/identity/viewer';
 import { askCommitteeToAdd, chooseFamily, claimPerson, confirmSpouseFamily, searchPeopleForRequest, updateApplicantName, MAX_NOTE, type NameResult } from '@/modules/onboarding/family';
+import { PERSON_TAKEN_MESSAGE } from '@/modules/onboarding/messages';
 import type { AskState, ChooseState, ClaimState, SearchState } from './FamilyStep';
 
 /**
@@ -38,7 +39,7 @@ export async function claimPersonAction(personId: string): Promise<ClaimState> {
   const { requestId } = await mine();
   const result = await claimPerson(db, { requestId, personId: String(personId ?? '').slice(0, 64) });
   if (result?.status === 'ok') redirect(next());
-  if (result?.status === 'taken') return { status: 'taken', message: 'Someone else is already confirming this person. Choose again, or ask the committee for help.' };
+  if (result?.status === 'taken') return { status: 'taken', message: PERSON_TAKEN_MESSAGE };
   return { status: 'error', message: 'You cannot choose this person. Choose someone else, or ask the committee to add you.' };
 }
 

@@ -36,12 +36,15 @@ export function FamilyStep({
   firstName,
   lastName,
   actions,
+  initialProblem = null,
 }: {
   families: readonly FamilyChoice[];
   initialFamilyId: string | null;
   firstName: string;
   lastName: string;
   actions: FamilyActions;
+  /** A notice to show on arrival (the request could not be sent because the person was taken meanwhile). */
+  initialProblem?: { tone: 'danger' | 'warning'; text: string } | null;
 }) {
   const noteId = useId();
   const alertRef = useRef<HTMLDivElement>(null);
@@ -51,7 +54,7 @@ export function FamilyStep({
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const [problem, setProblem] = useState<{ tone: 'danger' | 'warning'; text: string } | null>(null);
+  const [problem, setProblem] = useState<{ tone: 'danger' | 'warning'; text: string } | null>(initialProblem);
   const [note, setNote] = useState('');
   const [noteProblem, setNoteProblem] = useState<string | null>(null);
   const [choosing, startChoosing] = useTransition();

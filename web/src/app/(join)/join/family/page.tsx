@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { db } from '@/db/client';
 import { requireApplicant } from '@/modules/identity/viewer';
 import { familyStepView } from '@/modules/onboarding/family';
+import { PERSON_TAKEN_MESSAGE } from '@/modules/onboarding/messages';
 import { listFamilies } from '@/modules/people/families';
 import { OnboardingShell } from '../../_lib/OnboardingShell';
 import { saveForLater } from '../actions';
@@ -18,7 +19,9 @@ export const metadata = { title: 'Your family | Weche Platform' };
  * they get the confirmation screen; everyone else picks a family and finds themselves in it. Both let the person
  * check the name they typed at step 1.
  */
-export default async function FamilyPage() {
+export default async function FamilyPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // Sending the request found the chosen person held by someone else: back here with the same message as a refused claim.
+  const taken = (await searchParams).taken === '1';
   const applicant = await requireApplicant({ allow: ['draft'] });
   const view = await familyStepView(db, applicant.request.id);
   if (!view) notFound();
@@ -38,6 +41,7 @@ export default async function FamilyPage() {
       <FamilyStep
         families={families.map((f) => ({ id: f.id, label: f.label }))}
         initialFamilyId={view.familyId}
+        initialProblem={taken ? { tone: 'warning', text: PERSON_TAKEN_MESSAGE } : null}
         firstName={view.firstName}
         lastName={view.lastName}
         actions={{

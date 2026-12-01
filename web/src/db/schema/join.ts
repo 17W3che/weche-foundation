@@ -82,9 +82,12 @@ export const membershipRequest = pgTable(
     addRequestedAt: timestamp('add_requested_at', { withTimezone: true }),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** Shown to the applicant when the request is rejected (max 500 characters). */
+    rejectedReason: text('rejected_reason'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('membership_request_rejected_reason_check', sql`char_length(${t.rejectedReason}) <= 500`),
     check('membership_request_status_check', sql`${t.status} in ('draft', 'submitted', 'question', 'approved', 'rejected')`),
     check('membership_request_current_step_check', sql`${t.currentStep} between 1 and 5`),
     check('membership_request_add_note_check', sql`char_length(${t.addNote}) <= 500`),
@@ -176,5 +179,30 @@ export const accountPreference = pgTable(
     check('account_preference_language_check', sql`${t.language} in ('en', 'sw')`),
     check('account_preference_reminders_check', sql`${t.reminders} <@ ARRAY['contributions', 'events', 'benevolent', 'elections']::text[]`),
     check('account_preference_channel_check', sql`${t.channel} in ('email')`),
+  ],
+);
+
+/**
+ * The conversation between the committee and an applicant whose request is 'question': a committee 'question', the
+ * applicant's 'reply'. Text only (1 to 2000 characters), oldest first.
+ */
+export const membershipMessage = pgTable(
+  'membership_message',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => membershipRequest.id, { onDelete: 'cascade' }),
+    authorAccountId: uuid('author_account_id')
+      .notNull()
+      .references(() => account.id),
+    kind: text('kind').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('membership_message_kind_check', sql`${t.kind} in ('question', 'reply')`),
+    check('membership_message_body_check', sql`char_length(${t.body}) between 1 and 2000`),
+    index('membership_message_request_created_idx').on(t.requestId, t.createdAt),
   ],
 );

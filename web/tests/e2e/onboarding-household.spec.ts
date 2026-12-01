@@ -137,7 +137,7 @@ test('step 5: extra large text applies at once, is saved in the cookie and the d
   await expect(page.getByRole('checkbox', { name: 'Events' })).toBeChecked();
   await page.getByRole('link', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/join\/review$/);
-  await expect(page.getByText('This step is coming.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Check and send' })).toBeVisible();
 });
 
 test('leaving step 5 without saving puts the saved text size back', async ({ page }) => {

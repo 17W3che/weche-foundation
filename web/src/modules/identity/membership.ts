@@ -1,6 +1,6 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, exists, sql } from 'drizzle-orm';
 import type { Db, Tx } from '@/db/client';
-import { invitation, membershipRequest } from '@/db/schema';
+import { accountPreference, invitation, membershipRequest } from '@/db/schema';
 import { canOpen, type Role } from '@/modules/access/roles';
 
 export type Membership = 'none' | 'draft' | 'submitted' | 'question' | 'approved' | 'rejected';
@@ -13,12 +13,20 @@ export interface RequestFacts {
   status: Exclude<Membership, 'none'>;
   currentStep: number;
   invitationId: string | null;
+  /** Step 5 was saved (a preferences row exists); step 5 can also be reached by finishing the household step alone. */
+  preferencesSaved: boolean;
 }
 
 /** The account's membership request (an account has at most one), or null. */
 export async function requestFor(db: Db | Tx, accountId: string): Promise<RequestFacts | null> {
   const [row] = await db
-    .select({ id: membershipRequest.id, status: membershipRequest.status, currentStep: membershipRequest.currentStep, invitationId: membershipRequest.invitationId })
+    .select({
+      id: membershipRequest.id,
+      status: membershipRequest.status,
+      currentStep: membershipRequest.currentStep,
+      invitationId: membershipRequest.invitationId,
+      preferencesSaved: sql<boolean>`${exists(db.select({ one: accountPreference.accountId }).from(accountPreference).where(eq(accountPreference.accountId, membershipRequest.accountId)))}`,
+    })
     .from(membershipRequest)
     .where(eq(membershipRequest.accountId, accountId));
   // The membership_request_status_check constraint guarantees the values.
@@ -35,14 +43,14 @@ export async function membershipFor(db: Db | Tx, accountId: string, roles: reado
 }
 
 /**
- * Where a SIGNED-IN applicant carries on: the first step not finished yet, or the waiting page once the request is
- * sent. Steps 1 and 2 are never targets here (they are for a browser without a session, and send a signed-in person
+ * Where a SIGNED-IN applicant carries on: the first step not finished yet, the review once every step is done, or the
+ * waiting page once the request is sent. Steps 1 and 2 are never targets here (they are for a browser without a session, and send a signed-in person
  * back to /join): a session only exists once the address is confirmed, so they map to step 3. No state loops.
  */
-export function joinPathFor(request: Pick<RequestFacts, 'status' | 'currentStep'>): string {
+export function joinPathFor(request: Pick<RequestFacts, 'status' | 'currentStep'> & { preferencesSaved?: boolean }): string {
   if (request.status !== 'draft') return '/join/waiting';
   if (request.currentStep === 4) return '/join/household';
-  if (request.currentStep === 5) return '/join/preferences';
+  if (request.currentStep === 5) return request.preferencesSaved ? '/join/review' : '/join/preferences';
   return '/join/family';
 }
 

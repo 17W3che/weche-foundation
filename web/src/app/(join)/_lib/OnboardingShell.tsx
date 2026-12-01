@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { SignOutButton } from '@/ui/SignOutButton';
 import { SaveForLater } from './SaveForLater';
 
 export type OnboardingStep = 'account' | 'family' | 'household' | 'preferences' | 'confirmation';
@@ -19,10 +20,13 @@ const STEPS: ReadonlyArray<{ key: OnboardingStep; label: string }> = [
 export function OnboardingShell({
   step,
   saveFor,
+  signOut = false,
   children,
 }: {
   step: OnboardingStep;
   saveFor?: { email: string; action: () => Promise<void> };
+  /** Pages after the request is sent have nothing to save: they offer Sign out in the header instead. */
+  signOut?: boolean;
   children: ReactNode;
 }) {
   const current = STEPS.findIndex((s) => s.key === step);
@@ -63,7 +67,7 @@ export function OnboardingShell({
               })}
             </ol>
           </nav>
-          {saveFor ? <SaveForLater email={saveFor.email} action={saveFor.action} /> : <span className="hidden md:block" />}
+          {saveFor ? <SaveForLater email={saveFor.email} action={saveFor.action} /> : signOut ? <SignOutButton /> : <span className="hidden md:block" />}
         </div>
       </header>
       <main id="main-content" className="mx-auto flex w-full max-w-[42rem] flex-col gap-lg px-lg py-2xl">
