@@ -203,6 +203,8 @@ test('a question, the reply, then two approvals', async ({ page, browser }) => {
   await expect(c1.getByText('Your question was sent. The applicant has been emailed.')).toBeVisible();
   await expect(c1.getByText('Waiting for the applicant to reply. The request can be decided once they answer.')).toBeVisible();
   await expect(c1.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  // While waiting, the request can still be rejected (not approved).
+  await expect(c1.getByRole('heading', { name: 'Reject while waiting' })).toBeVisible();
   await expectNoAxeViolations(c1);
   await expect.poll(() => mails().filter((m) => m.to === a.email && m.subject === 'The Weche committee has a question for you').length).toBe(1);
 
@@ -212,6 +214,8 @@ test('a question, the reply, then two approvals', async ({ page, browser }) => {
   await page.getByRole('button', { name: 'Send reply' }).click();
   await expect(page.getByRole('heading', { name: /The committee is confirming you/ })).toBeVisible();
 
+  // The committee is told a reply came in.
+  await expect.poll(() => mails().filter((m) => m.subject === 'A Weche membership request has a reply').map((m) => m.to)).toEqual(expect.arrayContaining(['committee@example.test']));
   await c1.reload();
   await expect(c1.getByText('Household 0100.')).toBeVisible();
   await c1.getByRole('button', { name: 'Approve' }).click();

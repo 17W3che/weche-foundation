@@ -3,7 +3,7 @@ import type { Db, Tx } from '@/db/client';
 import { invitation, membershipMessage, membershipRequest } from '@/db/schema';
 import { writeAudit } from '@/modules/audit/audit';
 import type { Mailer } from '@/modules/mail/mailer';
-import { membershipSubmittedEmail } from '@/modules/mail/templates';
+import { membershipReplyEmail, membershipSubmittedEmail } from '@/modules/mail/templates';
 import { committeeAddresses } from './decisions';
 import { assertPersonStillClaimable } from './family';
 
@@ -18,7 +18,7 @@ import { assertPersonStillClaimable } from './family';
  *    active committee account (at most 20) gets a short notice with a link to the committee portal and no personal
  *    data; a failed notice is logged by error class only and never fails the submit.
  *  - `replyToQuestion`: only while the committee has a question open (status 'question'); stores the reply and puts
- *    the request back with the committee ('submitted').
+ *    the request back with the committee ('submitted'); after the commit the committee gets the same kind of notice.
  *  - `latestQuestion` and `listMessages`: text for the applicant's waiting page and the committee screens.
  * Audit details never hold names or message text.
  */
@@ -32,6 +32,8 @@ export interface SubmitOptions {
   defer?: (sending: Promise<void>) => void;
   /** Base of the link in the committee notice; defaults to COMMITTEE_ORIGIN, then APP_URL. */
   committeeUrl?: string;
+  /** For `replyToQuestion`: tells the committee a reply came in (submit takes its mailer as an argument). */
+  mailer?: Mailer;
 }
 
 /** At most this many committee members are emailed about one new request. */
@@ -84,13 +86,13 @@ async function blockTaken(tx: Tx, request: { id: string; accountId: string }, op
   });
 }
 
-/** Emails the committee that a request is waiting. Never throws. */
-function notifyCommittee(db: Db, mailer: Mailer, options: SubmitOptions): Promise<void> {
+/** Emails the committee about a request (sent, or answered). No personal data. Never throws. */
+function notifyCommittee(db: Db, mailer: Mailer, options: SubmitOptions, template: (input: { link: string }) => { subject: string; text: string } = membershipSubmittedEmail): Promise<void> {
   const sending = (async () => {
     try {
       const base = (options.committeeUrl ?? process.env.COMMITTEE_ORIGIN ?? process.env.APP_URL ?? '').replace(/\/+$/, '');
       if (!base) throw new Error('COMMITTEE_ORIGIN or APP_URL must be set so the committee link can be built');
-      const message = membershipSubmittedEmail({ link: `${base}/overview/requests` });
+      const message = template({ link: `${base}/overview/requests` });
       for (const to of await committeeAddresses(db, MAX_COMMITTEE_NOTICES)) {
         try {
           await mailer.send({ to, ...message });
@@ -160,7 +162,7 @@ export type ReplyResult = { status: 'ok' } | { status: 'invalid' } | { status: '
 export async function replyToQuestion(db: Db, input: { requestId: string; body: string }, options: SubmitOptions = {}): Promise<ReplyResult> {
   const body = String(input.body ?? '').trim();
   if (body.length < 1 || body.length > MAX_REPLY) return { status: 'invalid' };
-  return db.transaction(async (tx): Promise<ReplyResult> => {
+  const result = await db.transaction(async (tx): Promise<ReplyResult> => {
     const request = await lockedRequest(tx, input.requestId);
     if (!request || request.status !== 'question') return { status: 'not_question' };
     await tx.insert(membershipMessage).values({ requestId: request.id, authorAccountId: request.accountId, kind: 'reply', body });
@@ -175,6 +177,8 @@ export async function replyToQuestion(db: Db, input: { requestId: string; body: 
     });
     return { status: 'ok' };
   });
+  if (result.status === 'ok' && options.mailer) await notifyCommittee(db, options.mailer, options, membershipReplyEmail);
+  return result;
 }
 
 export interface MessageView {

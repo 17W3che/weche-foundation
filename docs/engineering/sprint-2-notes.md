@@ -35,6 +35,7 @@ From the task ledger (carry-forwards):
 - Children, people under 18, deceased people and anyone with an account cannot be claimed; relations are gender-neutral ("Child of X and Y").
 - Partner status on the "My spouse" invitation choice is not enforced (a widowed member may invite a new spouse).
 - Rejected applicants cannot sign in (unchanged); they are emailed the reason instead.
+- Fix wave after the final review: a request with an open question can be rejected (not approved); the committee is emailed when an applicant replies; dependants already in the family records (same family, names and birth date, no account) are linked instead of created again (an existing guardian is kept); approvals from people who lost the committee role do not count; a disabled applicant cannot be approved; the committee cannot add an "add me" person under 18; every `/join` page on the committee site is handed to the family site.
 - Committee decisions (Task 11): the second approval of an "add me" request is refused until the committee adds the person record ("Add the person record first"); a reject after one approval wins at once; a member decides once per request; the applicant can never decide on their own request; a request with an open question must be answered before it can be decided; one open question at a time.
 - Welcome page (Task 11): `/` (the post-sign-in landing) and `/join` send a member approved moments ago to `/join/welcome` once; viewing it marks it seen and from then on they go Home. `/home` never redirects there (no loops). Because one visit can render the page twice, the page itself stays open for 10 minutes after the first view.
 - For a spouse invitation, the new person goes in the family and household of the person they married (`spouse_of_person_id`, the inviter or someone they manage), with a spouse relationship to that person.
@@ -61,8 +62,13 @@ The seeded committee accounts (`committee@example.test`, `both@example.test`) ex
 - **`APP_URL`**: the family site's public origin; every link in an applicant email (reset, invitation, resume, question, welcome) is built from it.
 - **`FAMILY_ORIGIN` and `COMMITTEE_ORIGIN`**: turn on the two-host split (each host hands the other portal's pages over). The committee notice links to `${COMMITTEE_ORIGIN}/overview/requests` (or `APP_URL` when unset).
 - **`AUTH_SECRET`**: at least 32 random characters.
-- **People**: load the 15 families with `npm run people:import -- <file.csv>` (dry run first; see people-import.md).
-- **First committee accounts**: `npm run account:create -- person@example.com committee` (or `secretary`, `treasurer`, `legal`, `admin`; add `member` for a family member who also sits on the committee). It prints a generated password once; the person should reset it at `/reset`.
+- **Bootstrap order** (commands for the Docker tools image are in `deploy/README.md`):
+  1. Import the people: `npm run people:import -- <file.csv> --dry-run`, then without `--dry-run` (see people-import.md). Keep the CSV outside the build context and delete it afterwards.
+  2. Create at least TWO committee accounts (every approval needs two): `npm run account:create -- person@example.com member,committee` (or `secretary`, `treasurer`, `legal`, `admin` instead of `committee`). It prints a generated password once; the person should choose their own at `/reset`.
+  3. Link each to their person record: `npm run account:link -- person@example.com <Family> <ref>` (the `ref` column of the CSV). Only an active account with no person yet, and an adult, living person with no account, of that family. Audited as `people.account_linked`. Without this they cannot invite anyone (an inviter needs a person record).
+  4. They invite others from Home; the committee approves on the committee site.
+- **Edge proxy**: both hosts need a block; Host passed through unchanged; no access logs for `/reset/new/*`, `/join/*`, `/join/resume/*` (see deploy/README.md). The app reads `X-Forwarded-Host` before `Host`.
+- The server refuses to start in production with a bad `AUTH_SECRET` or missing mail settings (`src/modules/startupChecks.ts`).
 
 ## 5. Known follow-ups
 
@@ -71,7 +77,18 @@ The seeded committee accounts (`committee@example.test`, `both@example.test`) ex
 - No per-recipient invitation cap across inviters (only 5 per inviter per day).
 - Text size: saved in `account_preference` and a cookie; it is not re-applied from the account on a new browser.
 - `people_search_attempt` rows are never pruned.
-- Rejected applicants cannot sign in; they only have the email. A way to read the reason again or appeal is not built.
+- Rejected applicants cannot sign in; they only have the email. A way to read the reason again, appeal or re-invite is not built. Manual recovery when the committee wants to give someone another chance (run in one transaction by an administrator, with the request id from the committee page URL):
+  ```sql
+  BEGIN;
+  -- the person they chose may be held by someone else by now: start again from "find yourself"
+  UPDATE membership_request SET status = 'draft', current_step = 3, person_id = NULL, rejected_reason = NULL, decided_at = NULL, submitted_at = NULL
+    WHERE id = '<request id>' AND status = 'rejected';
+  DELETE FROM membership_decision WHERE request_id = '<request id>';
+  INSERT INTO audit_log (actor_account_id, action, subject_type, subject_id, detail)
+    VALUES (NULL, 'onboarding.reopened_manually', 'membership_request', '<request id>', '{"via": "sql"}');
+  COMMIT;
+  ```
+  They can then sign in (a draft is an open request) and carry on from step 3; tell them by email yourself. (Sending them a new invitation does not work: the address already has an account.)
 - The Figma two-column public layout (brand panel "Keeping the family together.") is not implemented: sign-in, reset and join pages use a single centred card.
 - Dependants marked "invite" get no invitation yet (their email is not collected); a TODO in `createDependants`.
 - The committee list has no count badge on the nav item and no summary cards (Figma shows "Waiting for review", "Approved this month"); the request page is a page, not the Figma side drawer, and the Figma confirmation dialogs for approve and decline are not built (the reject form needs a reason instead).

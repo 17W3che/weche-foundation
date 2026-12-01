@@ -4,8 +4,8 @@ import { ROLES, type Role } from '../src/db/schema';
 import { createAccount } from '../src/modules/identity/createAccount';
 
 // Usage: npm run account:create -- person@example.com member,committee
-// Prints a generated password once. Share it over a private channel; there is
-// no reset flow yet, so keep it safe.
+// Prints a generated password once. Share it over a private channel and ask the person to choose their own at /reset.
+// A family member who should be able to invite others also needs their person record: npm run account:link.
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 const [email, rolesArg] = process.argv.slice(2);

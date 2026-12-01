@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { hostRedirect } from "@/modules/access/hostRouting";
+import { hostRedirect, requestHost } from "@/modules/access/hostRouting";
 
 /**
  * Cheap first gates only. (1) On the two-host deployment, hand the other portal's pages to the other
@@ -17,18 +17,20 @@ export function proxy(request: NextRequest) {
       FAMILY_ORIGIN: process.env.FAMILY_ORIGIN,
       COMMITTEE_ORIGIN: process.env.COMMITTEE_ORIGIN,
     },
-    request.headers.get("host"),
+    requestHost(request.headers),
     pathname,
     search,
   );
   if (other) return NextResponse.redirect(other);
 
-  if (pathname !== "/" && !request.cookies.get(SESSION_COOKIE)?.value) {
+  // Join pages are matched only for the host split above: many of them work without a session.
+  const portalPage = pathname !== "/" && !pathname.startsWith("/join");
+  if (portalPage && !request.cookies.get(SESSION_COOKIE)?.value) {
     return NextResponse.redirect(new URL("/sign-in", request.url));
   }
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/", "/home/:path*", "/overview/:path*"],
+  matcher: ["/", "/home/:path*", "/overview/:path*", "/join", "/join/:path*"],
 };

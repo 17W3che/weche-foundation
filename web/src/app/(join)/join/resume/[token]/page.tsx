@@ -8,7 +8,12 @@ import { confirmResumeCode, requestResumeCode } from '../../actions';
 import { ResumeForm } from './ResumeForm';
 
 export const instant = false;
-export const metadata = { title: 'Carry on joining | Weche Platform' };
+export const metadata = {
+  title: 'Carry on joining | Weche Platform',
+  // The link is a secret: keep it out of the Referer header of anything this page loads or links to, and out of search results.
+  referrer: 'no-referrer',
+  robots: { index: false, follow: false },
+};
 
 /** The "save and finish later" link. Opening it changes nothing; the emailed code that follows signs the person in. */
 export default async function ResumePage({ params }: { params: Promise<{ token: string }> }) {

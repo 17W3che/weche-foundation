@@ -16,6 +16,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "db:seed": "tsx scripts/seed.ts",
     "account:create": "tsx scripts/create-account.ts",
+    "account:link": "tsx scripts/link-account.ts",
     "people:import": "tsx scripts/import-people.ts"
   },
   "dependencies": {

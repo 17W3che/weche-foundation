@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostRedirect } from "@/modules/access/hostRouting";
+import { hostRedirect, requestHost } from "@/modules/access/hostRouting";
 
 const env = {
   FAMILY_ORIGIN: "https://weche.afriye.co.ke",
@@ -66,5 +66,42 @@ describe("hostRedirect", () => {
   it("cannot be turned into an open redirect by the request path", () => {
     const url = hostRedirect(env, ADMIN, "/home", "?next=https://evil.example");
     expect(new URL(url!).host).toBe(FAMILY);
+  });
+});
+
+describe("join pages and the forwarded host", () => {
+  it("hands every join page on the admin site to the family site", () => {
+    expect(hostRedirect(env, ADMIN, "/join", "")).toBe("https://weche.afriye.co.ke/join");
+    expect(hostRedirect(env, ADMIN, "/join/abc", "")).toBe("https://weche.afriye.co.ke/join/abc");
+    expect(hostRedirect(env, ADMIN, "/join/resume/tok", "?x=1")).toBe("https://weche.afriye.co.ke/join/resume/tok?x=1");
+    expect(hostRedirect(env, FAMILY, "/join/welcome", "")).toBeNull();
+    expect(hostRedirect(env, ADMIN, "/joinery", "")).toBeNull();
+  });
+
+  it("reads the first X-Forwarded-Host value before Host", () => {
+    expect(requestHost(new Headers({ host: "127.0.0.1:3000", "x-forwarded-host": "admin.afriye.co.ke, proxy.internal" }))).toBe(ADMIN);
+    expect(requestHost(new Headers({ host: FAMILY }))).toBe(FAMILY);
+    expect(requestHost(new Headers({ host: FAMILY, "x-forwarded-host": "  " }))).toBe(FAMILY);
+    expect(requestHost(new Headers())).toBeNull();
+  });
+});
+
+describe("proxy", () => {
+  it("uses the forwarded host, so a rewritten Host does not turn the two-site split off", async () => {
+    const saved = { f: process.env.FAMILY_ORIGIN, c: process.env.COMMITTEE_ORIGIN };
+    process.env.FAMILY_ORIGIN = env.FAMILY_ORIGIN;
+    process.env.COMMITTEE_ORIGIN = env.COMMITTEE_ORIGIN;
+    try {
+      const { proxy } = await import("@/proxy");
+      const { NextRequest } = await import("next/server");
+      const res = proxy(new NextRequest("http://127.0.0.1:3000/join/abc", { headers: { host: "127.0.0.1:3000", "x-forwarded-host": ADMIN } }));
+      expect(res.headers.get("location")).toBe("https://weche.afriye.co.ke/join/abc");
+      // A public join page needs no session cookie on the family site.
+      const own = proxy(new NextRequest("https://weche.afriye.co.ke/join/abc", { headers: { host: FAMILY } }));
+      expect(own.headers.get("location")).toBeNull();
+    } finally {
+      process.env.FAMILY_ORIGIN = saved.f;
+      process.env.COMMITTEE_ORIGIN = saved.c;
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '@/db/client';
 import {
   account,
@@ -18,6 +18,7 @@ import type { Mailer } from '@/modules/mail/mailer';
 import { membershipDecisionEmail, membershipQuestionEmail } from '@/modules/mail/templates';
 import { assertPersonStillClaimable, MAX_PERSON_NAME } from './family';
 import { isRealDate, todayOf } from './householdRules';
+import { adultCutoff } from '@/modules/people/search';
 
 /**
  * The committee's side of a membership request (Committee portal, "Membership requests").
@@ -54,12 +55,14 @@ const clockOf = (options: DecisionOptions) => (options.now ?? (() => new Date())
 /** Every role that opens the Committee portal. */
 export const COMMITTEE_ROLES: readonly Role[] = ROLES.filter((role) => canOpen([role], 'committee'));
 
-const isUniqueViolation = (error: unknown): boolean => {
+/** True only when the error is the one-decision-per-member unique constraint (another member's race, a double click). */
+export function isDuplicateDecision(error: unknown): boolean {
   for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
-    if ((e as { code?: unknown }).code === '23505') return true;
+    const pg = e as { code?: unknown; constraint_name?: unknown; constraint?: unknown };
+    if (pg.code === '23505') return (pg.constraint_name ?? pg.constraint) === 'membership_decision_request_member_unique';
   }
   return false;
-};
+}
 
 /** True when the account is active and holds a role that opens the Committee portal. */
 export async function isCommitteeAccount(db: Db | Tx, accountId: string): Promise<boolean> {
@@ -97,6 +100,7 @@ interface LockedRequest {
   id: string;
   accountId: string;
   email: string;
+  accountStatus: string;
   status: string;
   familyId: string | null;
   personId: string | null;
@@ -115,6 +119,7 @@ async function lockRequest(tx: Tx, requestId: string): Promise<LockedRequest | n
       id: membershipRequest.id,
       accountId: membershipRequest.accountId,
       email: account.email,
+      accountStatus: account.status,
       status: membershipRequest.status,
       familyId: membershipRequest.familyId,
       personId: membershipRequest.personId,
@@ -147,7 +152,9 @@ export type DecideResult =
   /** An "add me" request: the committee must add the person record before the second approval. */
   | { status: 'needs_person' }
   /** The person can no longer be linked (someone else holds them, or they have an account now). Nothing changed. */
-  | { status: 'taken' };
+  | { status: 'taken' }
+  /** The applicant's account was disabled meanwhile: nothing is granted and nobody is emailed. */
+  | { status: 'account_disabled' };
 
 /** Thrown inside the transaction to roll the whole approval back. */
 class Rollback extends Error {
@@ -177,19 +184,26 @@ export async function decide(
       const request = await lockRequest(tx, input.requestId);
       if (!request) return { result: { status: 'not_submitted' } as const };
       if (request.accountId === actor) return { result: { status: 'own_request' } as const };
-      if (request.status !== 'submitted') return { result: { status: 'not_submitted' } as const };
+      // A request with an open question can still be rejected (an applicant who never replies must not hold their
+      // person for ever); approving waits for the reply.
+      const decidable = decision === 'reject' ? ['submitted', 'question'] : ['submitted'];
+      if (!decidable.includes(request.status)) return { result: { status: 'not_submitted' } as const };
 
       const earlier = await tx
         .select({ by: membershipDecision.committeeAccountId, decision: membershipDecision.decision })
         .from(membershipDecision)
         .where(eq(membershipDecision.requestId, request.id));
       if (earlier.some((d) => d.by === actor)) return { result: { status: 'already_decided' } as const };
-      const approvals = earlier.filter((d) => d.decision === 'approve').length + (decision === 'approve' ? 1 : 0);
+      // Only approvals from people who still hold a committee role (and an active account) count.
+      let earlierApprovals = 0;
+      for (const d of earlier) if (d.decision === 'approve' && (await isCommitteeAccount(tx, d.by))) earlierApprovals += 1;
+      const approvals = earlierApprovals + (decision === 'approve' ? 1 : 0);
       const completes = decision === 'approve' && approvals >= APPROVALS_NEEDED;
       const audit = (action: string, detail: Record<string, unknown>, subject: { type: string; id: string } = { type: 'membership_request', id: request.id }) =>
         writeAudit(tx, { actorAccountId: actor, action, subjectType: subject.type, subjectId: subject.id, detail, requestId: options.requestId });
 
       if (completes && request.kind !== 'spouse' && !request.personId) return { result: { status: 'needs_person' } as const };
+      if (completes && request.accountStatus === 'disabled') return { result: { status: 'account_disabled' } as const };
 
       await tx.insert(membershipDecision).values({ requestId: request.id, committeeAccountId: actor, decision, note: note || null, createdAt: now });
       await audit('onboarding.decision_recorded', { decision, has_note: note.length > 0, approvals });
@@ -211,7 +225,7 @@ export async function decide(
     });
   } catch (error) {
     if (error instanceof Rollback) return error.result;
-    if (isUniqueViolation(error)) return { status: 'already_decided' };
+    if (isDuplicateDecision(error)) return { status: 'already_decided' };
     throw error;
   }
 
@@ -269,21 +283,20 @@ async function completeApproval(tx: Tx, request: LockedRequest) {
 
 /**
  * The request's dependants become people managed by the new member: in the member's family and household, last name
- * defaulting to the applicant's, a parent link for a son or daughter. An identical one (same first name, last name and
- * birth date, ignoring case) already managed by the member, or listed twice, is made once.
+ * defaulting to the applicant's, a parent link for a son or daughter. Before creating anyone, a person already in the
+ * family records with the same first name, last name and birth date (ignoring case and spaces) and no account is
+ * LINKED instead: they get the member as guardian if they have none (a guardian they already have is kept, e.g. the
+ * other parent), the member's household if they have none, and the parent link. One listed twice is handled once.
  */
 async function createDependants(
   tx: Tx,
   member: { requestId: string; memberPersonId: string; familyId: string; householdId: string | null; lastName: string },
-): Promise<{ dependants_created: number; dependants_skipped: number }> {
+): Promise<{ dependants_created: number; dependants_linked: number; dependants_skipped: number }> {
   const rows = await tx.select().from(onboardingDependant).where(eq(onboardingDependant.requestId, member.requestId));
-  const existing = await tx
-    .select({ firstName: person.firstName, lastName: person.lastName, bornOn: person.bornOn })
-    .from(person)
-    .where(eq(person.managedByPersonId, member.memberPersonId));
   const key = (p: { firstName: string; lastName: string; bornOn: string | null }) => `${p.firstName.trim().toLowerCase()}|${p.lastName.trim().toLowerCase()}|${p.bornOn}`;
-  const seen = new Set(existing.map(key));
+  const seen = new Set<string>();
   let created = 0;
+  let linked = 0;
   let skipped = 0;
   for (const d of [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
     const value = { firstName: d.firstName.trim(), lastName: (d.lastName ?? member.lastName).trim(), bornOn: d.bornOn };
@@ -292,17 +305,43 @@ async function createDependants(
       continue;
     }
     seen.add(key(value));
-    const [child] = await tx
-      .insert(person)
-      .values({ familyId: member.familyId, householdId: member.householdId, managedByPersonId: member.memberPersonId, ...value })
-      .returning({ id: person.id });
-    if (d.relation === 'son' || d.relation === 'daughter') {
-      await tx.insert(relationship).values({ personId: member.memberPersonId, relatedPersonId: child.id, kind: 'parent' }).onConflictDoNothing();
+    const parent = d.relation === 'son' || d.relation === 'daughter';
+    const [match] = await tx
+      .select({ id: person.id, managedBy: person.managedByPersonId, householdId: person.householdId })
+      .from(person)
+      .where(
+        and(
+          eq(person.familyId, member.familyId),
+          isNull(person.accountId),
+          eq(person.bornOn, value.bornOn),
+          sql`lower(trim(${person.firstName})) = lower(${value.firstName})`,
+          sql`lower(trim(${person.lastName})) = lower(${value.lastName})`,
+          sql`${person.id} <> ${member.memberPersonId}`,
+        ),
+      )
+      .orderBy(sql`${person.managedByPersonId} = ${member.memberPersonId} desc nulls last`, person.createdAt)
+      .limit(1)
+      .for('update');
+    let childId: string;
+    if (match) {
+      await tx
+        .update(person)
+        .set({ managedByPersonId: match.managedBy ?? member.memberPersonId, householdId: match.householdId ?? member.householdId })
+        .where(eq(person.id, match.id));
+      childId = match.id;
+      linked += 1;
+    } else {
+      const [child] = await tx
+        .insert(person)
+        .values({ familyId: member.familyId, householdId: member.householdId, managedByPersonId: member.memberPersonId, ...value })
+        .returning({ id: person.id });
+      childId = child.id;
+      created += 1;
     }
+    if (parent) await tx.insert(relationship).values({ personId: member.memberPersonId, relatedPersonId: childId, kind: 'parent' }).onConflictDoNothing();
     // TODO(invite): a dependant marked 'invite' gets an invitation to their own account once their email is collected (later sprint).
-    created += 1;
   }
-  return { dependants_created: created, dependants_skipped: skipped };
+  return { dependants_created: created, dependants_linked: linked, dependants_skipped: skipped };
 }
 
 // ---------------------------------------------------------------------------------------------- ask a question
@@ -362,6 +401,7 @@ export const ADD_PERSON_MESSAGES = {
   lastName: 'Enter their last name',
   tooLong: `Use ${MAX_PERSON_NAME} characters or fewer`,
   bornOn: 'Enter a real date in the past, for example 1990-03-02',
+  underAge: 'This person is under 18. A child is added by their guardian, not as a member.',
   householdId: 'Choose a household of this family',
 } as const;
 
@@ -381,6 +421,7 @@ export async function addPersonForRequest(
   if (!lastName) fields.lastName = ADD_PERSON_MESSAGES.lastName;
   else if (lastName.length > MAX_PERSON_NAME) fields.lastName = ADD_PERSON_MESSAGES.tooLong;
   if (bornOn && (!isRealDate(bornOn) || bornOn >= todayOf(now))) fields.bornOn = ADD_PERSON_MESSAGES.bornOn;
+  else if (bornOn && bornOn > adultCutoff(now)) fields.bornOn = ADD_PERSON_MESSAGES.underAge;
   if (householdId && !UUID.test(householdId)) fields.householdId = ADD_PERSON_MESSAGES.householdId;
 
   const actor = input.committeeAccountId;

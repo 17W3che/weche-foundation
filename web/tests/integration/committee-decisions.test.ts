@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMemoryMailer } from '@/modules/mail/mailer';
-import { addPersonForRequest, askQuestion, decide, welcomeState, markWelcomeSeen } from '@/modules/onboarding/decisions';
+import { addPersonForRequest, askQuestion, decide, isDuplicateDecision, welcomeState, markWelcomeSeen } from '@/modules/onboarding/decisions';
 import { listRequests, requestDetail } from '@/modules/onboarding/committeeViews';
 import { replyToQuestion, submitRequest } from '@/modules/onboarding/submit';
 import { createTestDb } from './setup';
@@ -379,5 +379,84 @@ describe('welcome', () => {
     expect(await welcomeState(t.db, a.accountId, { now: () => new Date(NOW.getTime() + 60_000) })).toEqual({ status: 'recent', firstName: 'Amina' });
     expect(await welcomeState(t.db, a.accountId, { now: () => new Date(NOW.getTime() + 11 * 60_000) })).toEqual({ status: 'seen' });
     expect(await welcomeState(t.db, memberOnly)).toEqual({ status: 'none' });
+  });
+});
+
+describe('fix wave', () => {
+  it('I1: a request with an open question can be rejected (not approved)', async () => {
+    const a = await submitted({ status: 'question' });
+    expect(await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c1, decision: 'approve' }, opts())).toEqual({ status: 'not_submitted' });
+    expect(await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c1, decision: 'reject', note: 'No reply came' }, opts())).toEqual({ status: 'rejected' });
+    expect((await requestRow(a.requestId)).status).toBe('rejected');
+    const detail = await requestDetail(t.db, (await submitted({ status: 'question' })).requestId, c1, { now: () => NOW });
+    expect(detail).toMatchObject({ canDecide: false, canReject: true });
+  });
+
+  it('I2: a reply tells the committee, with no personal data', async () => {
+    const a = await submitted({ status: 'question' });
+    const mailer = createMemoryMailer();
+    expect((await replyToQuestion(t.db, { requestId: a.requestId, body: 'Household 0100, Amina' }, { mailer, committeeUrl: 'https://c.example.test' })).status).toBe('ok');
+    expect(mailer.sent.length).toBeGreaterThan(0);
+    for (const m of mailer.sent) {
+      expect(m.subject).toBe('A Weche membership request has a reply');
+      expect(m.text).toContain('https://c.example.test/overview/requests');
+      expect(m.text).not.toMatch(/Amina|Wanjiru|0100/);
+    }
+  });
+
+  it('I3: a dependant who is already in the family records is linked, not created again', async () => {
+    const imported = (
+      await q<{ id: string }>(`INSERT INTO person (family_id, first_name, last_name, born_on, import_ref) VALUES ($1, 'Zawadi', 'Wanjiru', '2016-04-04', 'imp-z') RETURNING id`, [david])
+    )[0].id;
+    const a = await submitted({ dependants: [[' zawadi ', 'WANJIRU', '2016-04-04', 'daughter'], ['Kamau', null, '2018-08-08', 'son']] });
+    await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c1, decision: 'approve' }, opts());
+    await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c2, decision: 'approve' }, opts());
+    expect((await q(`SELECT managed_by_person_id, household_id FROM person WHERE id = $1`, [imported]))[0]).toEqual({ managed_by_person_id: a.personId, household_id: danielHousehold });
+    expect(await q(`SELECT id FROM relationship WHERE person_id = $1 AND related_person_id = $2 AND kind = 'parent'`, [a.personId, imported])).toHaveLength(1);
+    expect(await q(`SELECT id FROM person WHERE family_id = $1 AND lower(first_name) = 'zawadi'`, [david])).toHaveLength(1);
+    const [approved] = await auditFor(a.requestId, 'onboarding.approved');
+    expect(approved.detail).toMatchObject({ dependants_created: 1, dependants_linked: 1 });
+
+    // A second parent joining later with the same children links them too (keeps the first guardian), no duplicates.
+    const b = await submitted({ dependants: [['Kamau', 'Wanjiru', '2018-08-08', 'son']] });
+    await decide(t.db, createMemoryMailer(), { requestId: b.requestId, committeeAccountId: c1, decision: 'approve' }, opts());
+    await decide(t.db, createMemoryMailer(), { requestId: b.requestId, committeeAccountId: c2, decision: 'approve' }, opts());
+    const kamau = await q<{ id: string; managed_by_person_id: string }>(`SELECT id, managed_by_person_id FROM person WHERE family_id = $1 AND first_name = 'Kamau'`, [david]);
+    expect(kamau).toHaveLength(1);
+    expect(kamau[0].managed_by_person_id).toBe(a.personId);
+    expect(await q(`SELECT id FROM relationship WHERE person_id = $1 AND related_person_id = $2 AND kind = 'parent'`, [b.personId, kamau[0].id])).toHaveLength(1);
+  });
+
+  it('M3: an approval from someone who has since lost the committee role does not count', async () => {
+    const a = await submitted();
+    const temp = await newAccount(['committee']);
+    await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: temp, decision: 'approve' }, opts());
+    await q(`DELETE FROM role_grant WHERE account_id = $1`, [temp]);
+    expect(await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c1, decision: 'approve' }, opts())).toEqual({ status: 'recorded', approvals: 1 });
+    expect(await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c2, decision: 'approve' }, opts())).toEqual({ status: 'approved' });
+  });
+
+  it('M8: an applicant account disabled before approval is refused: no role, no email', async () => {
+    const a = await submitted();
+    await decide(t.db, createMemoryMailer(), { requestId: a.requestId, committeeAccountId: c1, decision: 'approve' }, opts());
+    await q(`UPDATE account SET status = 'disabled' WHERE id = $1`, [a.accountId]);
+    const mailer = createMemoryMailer();
+    expect(await decide(t.db, mailer, { requestId: a.requestId, committeeAccountId: c2, decision: 'approve' }, opts())).toEqual({ status: 'account_disabled' });
+    expect(mailer.sent).toHaveLength(0);
+    expect(await q(`SELECT role FROM role_grant WHERE account_id = $1`, [a.accountId])).toEqual([]);
+    expect((await requestRow(a.requestId)).status).toBe('submitted');
+  });
+
+  it('M2: only the one-decision-per-member constraint reads as already decided', () => {
+    const wrap = (constraint: string) => Object.assign(new Error('query failed'), { cause: Object.assign(new Error('dup'), { code: '23505', constraint_name: constraint }) });
+    expect(isDuplicateDecision(wrap('membership_decision_request_member_unique'))).toBe(true);
+    expect(isDuplicateDecision(wrap('role_grant_account_id_role_unique'))).toBe(false);
+    expect(isDuplicateDecision(new Error('other'))).toBe(false);
+  });
+
+  it('refuses to add a person under 18 for an "add me" request', async () => {
+    const a = await submitted({ kind: 'add' });
+    const r = await addPersonForRequest(t.db, { requestId: a.requestId, committeeAccountId: c1, firstName: 'A', lastName: 'B', bornOn: '2015-01-01' }, opts());
+    expect(r).toMatchObject({ status: 'invalid', fields: { bornOn: expect.stringMatching(/18/) } });
   });
 });

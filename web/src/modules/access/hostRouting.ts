@@ -34,10 +34,22 @@ export function hostRedirect(
 
   if (host === committee.host) {
     if (pathname === "/") return new URL("/overview", committee).toString();
-    if (inPortal("/home")) return new URL(pathname + search, family).toString();
+    // Family pages and every join page (applicant links in emails are built on APP_URL, the family site) belong there.
+    if (inPortal("/home") || inPortal("/join"))
+      return new URL(pathname + search, family).toString();
   } else if (host === family.host) {
     if (inPortal("/overview"))
       return new URL(pathname + search, committee).toString();
   }
   return null;
+}
+
+/**
+ * The host the visitor asked for: the first X-Forwarded-Host value when an edge proxy sets one, else Host. A proxy
+ * that rewrites Host would otherwise silently turn the two-site split off.
+ */
+export function requestHost(headers: Headers): string | null {
+  const forwarded = headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return headers.get("host");
 }

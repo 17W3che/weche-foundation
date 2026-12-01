@@ -23,9 +23,10 @@ const DECIDE_MESSAGES: Partial<Record<DecideResult['status'], string>> = {
   invalid: `Write the reason for the applicant, using ${MAX_DECISION_NOTE} characters or fewer`,
   forbidden: 'Only committee members can decide on membership requests.',
   own_request: 'You cannot decide on your own request.',
-  not_submitted: 'This request cannot be decided now. It may be waiting for the applicant, or already decided.',
+  not_submitted: 'This request cannot be decided now. It may be waiting for the applicant (it can only be rejected then), or already decided.',
   already_decided: 'You have already decided on this request.',
   needs_person: 'Add the person record first.',
+  account_disabled: 'This applicant\'s account has been disabled, so they cannot be approved. Reject the request or ask an administrator.',
   taken: 'This person is already linked to someone else. Ask the applicant which person they are, or reject the request.',
 };
 

@@ -9,3 +9,6 @@ playwright-report
 tests
 *.tsbuildinfo
 .git
+# People data must never be baked into an image: keep CSVs outside the build context (see deploy/README.md).
+*.csv
+**/*.csv

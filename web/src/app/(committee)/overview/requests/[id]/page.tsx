@@ -183,6 +183,20 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
           </Card>
         )}
 
+        {detail.canReject && !detail.canDecide && (
+          <Card>
+            <section aria-labelledby="reject-heading" className="flex flex-col gap-md">
+              <h2 id="reject-heading" className="text-h3 text-primary">
+                Reject while waiting
+              </h2>
+              <p className="text-body-m text-secondary">
+                Approving waits for the applicant&apos;s reply. If they do not reply, you can reject the request so the person they chose is free again.
+              </p>
+              <RejectForm max={MAX_DECISION_NOTE} reject={rejectAction.bind(null, detail.id)} />
+            </section>
+          </Card>
+        )}
+
         {detail.canAsk && (
           <Card>
             <section aria-labelledby="ask-heading" className="flex flex-col gap-md">

@@ -133,7 +133,10 @@ export interface RequestDetail {
   myDecision: DecisionView | null;
   /** The viewer is the applicant (never true for a real committee member; the pages still refuse it). */
   isOwn: boolean;
+  /** Approve and reject (the request is with the committee and the viewer has not decided). */
   canDecide: boolean;
+  /** Reject only: also while a question is open, so an applicant who never replies does not hold their person for ever. */
+  canReject: boolean;
   canAsk: boolean;
   /** "Add me" request with no person record yet: the committee adds one (required before the second approval). */
   canAddPerson: boolean;
@@ -268,6 +271,7 @@ export async function requestDetail(db: Db, requestId: string, viewerAccountId: 
     myDecision,
     isOwn,
     canDecide: !isOwn && status === 'submitted' && myDecision === null,
+    canReject: !isOwn && (status === 'submitted' || status === 'question') && myDecision === null,
     canAsk: !isOwn && status === 'submitted',
     canAddPerson,
     households,

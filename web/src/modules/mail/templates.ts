@@ -92,3 +92,10 @@ export function membershipSubmittedEmail(input: { link: string }): Message {
     `A new membership request is waiting for the committee. Open it in the committee portal: ${input.link}`,
   ]);
 }
+
+/** To committee members when an applicant answers their question. No applicant name or other personal data. */
+export function membershipReplyEmail(input: { link: string }): Message {
+  return compose('A Weche membership request has a reply', [
+    `An applicant has answered the committee's question. Open the request in the committee portal: ${input.link}`,
+  ]);
+}
