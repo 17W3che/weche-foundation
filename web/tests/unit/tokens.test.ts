@@ -61,8 +61,9 @@ describe('portal modes', () => {
 
 describe('type scale', () => {
   const css = readFileSync(join(__dirname, '../../src/styles/tokens.css'), 'utf8');
+  // Sizes are rem (so the text-size preference scales everything); 16px is 1rem.
   const sizes = Object.fromEntries(
-    [...css.matchAll(/--text-([a-z0-9-]+):\s*(\d+)px;/g)].map(([, n, v]) => [n, Number(v)]),
+    [...css.matchAll(/--text-([a-z0-9-]+):\s*([\d.]+)rem;/g)].map(([, n, v]) => [n, Number(v) * 16]),
   );
 
   it('defines every style from MASTER.md with a leading token', () => {

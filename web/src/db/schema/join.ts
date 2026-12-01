@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { account } from './identity';
 import { family, person } from './people';
 
@@ -126,4 +126,55 @@ export const joinResume = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('join_resume_account_id_idx').on(t.accountId)],
+);
+
+/**
+ * A child or dependant the applicant looks after (step 4). Held on the request until approval: no person row exists
+ * yet (Task 11 turns these into people managed by the new member). `last_name` null means "the applicant's last name".
+ * `mode` is what the applicant chose: 'manage' (keep them as a dependant) or 'invite' (they get their own account
+ * after approval; nothing is sent now). The age shown to people is computed from `born_on` at render time.
+ */
+export const onboardingDependant = pgTable(
+  'onboarding_dependant',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => membershipRequest.id, { onDelete: 'cascade' }),
+    firstName: text('first_name').notNull(),
+    lastName: text('last_name'),
+    bornOn: date('born_on', { mode: 'string' }).notNull(),
+    relation: text('relation').notNull(),
+    mode: text('mode').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('onboarding_dependant_relation_check', sql`${t.relation} in ('son', 'daughter', 'other')`),
+    check('onboarding_dependant_mode_check', sql`${t.mode} in ('manage', 'invite')`),
+    index('onboarding_dependant_request_id_idx').on(t.requestId),
+  ],
+);
+
+/** Step 5 and Settings: how the person wants the app. Text size also lives in the `weche_text` cookie so it applies before paint. */
+export const accountPreference = pgTable(
+  'account_preference',
+  {
+    accountId: uuid('account_id')
+      .primaryKey()
+      .references(() => account.id),
+    textSize: text('text_size').notNull().default('standard'),
+    language: text('language').notNull().default('en'),
+    reminders: text('reminders')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    channel: text('channel').notNull().default('email'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('account_preference_text_size_check', sql`${t.textSize} in ('standard', 'large', 'extra_large')`),
+    check('account_preference_language_check', sql`${t.language} in ('en', 'sw')`),
+    check('account_preference_reminders_check', sql`${t.reminders} <@ ARRAY['contributions', 'events', 'benevolent', 'elections']::text[]`),
+    check('account_preference_channel_check', sql`${t.channel} in ('email')`),
+  ],
 );

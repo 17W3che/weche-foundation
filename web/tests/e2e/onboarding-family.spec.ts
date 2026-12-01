@@ -67,7 +67,7 @@ test('choose David family with the keyboard, search, claim a person and land on 
   await page.getByRole('radio', { name: /Naomi D\./ }).check();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/join\/household$/);
-  await expect(page.getByText('This step is coming.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Who do you look after?' })).toBeVisible();
   await expect(page.locator('[aria-current="step"]:visible')).toContainText('Household');
 
   expect(await requestOf(email)).toMatchObject({ current_step: 4, family: 'David', person: 'Naomi', first_name: 'Amina Grace' });

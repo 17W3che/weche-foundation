@@ -139,3 +139,12 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Text size (Settings and onboarding step 5). Tokens are rem, so scaling the root scales type, spacing and targets.
+   A tiny script in <head> sets data-text-size from the weche_text cookie before first paint. */
+html[data-text-size='large'] {
+  font-size: 112.5%;
+}
+html[data-text-size='extra_large'] {
+  font-size: 125%;
+}
